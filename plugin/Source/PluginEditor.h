@@ -93,9 +93,11 @@ private:
     juce::TooltipWindow tooltips { this, 500 };
     juce::Image logo;
 
-    juce::TextEditor serverEdit, roomEdit, nameEdit, bpmEdit, trackEdit;
-    juce::Label serverLbl, roomLbl, nameLbl, bpmLbl, statusLbl, trackStatusLbl, scanLbl, rackTitle;
-    juce::TextButton connectBtn, scanBtn, x2Btn { juce::String::fromUTF8 ("\xc3\x97" "2") }, half2Btn { juce::String::fromUTF8 ("\xc3\xb7" "2") };
+    juce::TextEditor codeEdit, nameEdit, bpmEdit, trackEdit;
+    juce::Label codeLbl, orLbl, nameLbl, bpmLbl, statusLbl, trackStatusLbl, scanLbl, rackTitle;
+    juce::TextButton createBtn { "Creer une room" }, joinBtn { "Rejoindre" }, leaveBtn { "Quitter" },
+                     copyBtn { "Copier" }, settingsBtn { "Serveur" };
+    juce::TextButton scanBtn, x2Btn { juce::String::fromUTF8 ("\xc3\x97" "2") }, half2Btn { juce::String::fromUTF8 ("\xc3\xb7" "2") };
     juce::ComboBox loopBox, gridBox;
     juce::Label trackLbl, loopLbl, gridLbl;
     std::unique_ptr<ToolButton> toolDraw, toolCut, toolChop, toolStretch;
@@ -111,6 +113,8 @@ private:
     juce::Viewport viewport;
 
     int ticks = 0;
+    void showServerSettings();
+    juce::Rectangle<int> roomCodeArea;
     juce::Rectangle<int> brandArea, usersArea, rulerArea, headerArea, trackBarArea, rackArea, scanBarArea;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (LocalHeartEditor)

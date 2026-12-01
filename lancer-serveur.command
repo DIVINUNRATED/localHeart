@@ -26,9 +26,10 @@ if command -v ngrok >/dev/null 2>&1; then
   echo ""
   echo "=============================================================="
   if [ -n "$URL" ]; then
-    echo "  Adresse à mettre dans localHeart (toi ET ton pote) :"
+    echo "  Serveur en ligne : ${URL/https:/wss:}"
     echo ""
-    echo "      ${URL/https:/wss:}"
+    echo "  Dans localHeart : « Créer une room », puis envoie le code"
+    echo "  à ton pote. Lui clique « Rejoindre » avec ce code."
   else
     echo "  ngrok n'a pas donné d'adresse (voir /tmp/localheart-ngrok.log)."
     echo "  En local seulement :  ws://localhost:8787"

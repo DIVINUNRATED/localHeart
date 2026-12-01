@@ -18,27 +18,45 @@ fs.mkdirSync(DATA_DIR, { recursive: true });
 
 const COLORS = ['#ff4d6d', '#4dabff', '#5be37d', '#ffc14d', '#c77dff', '#4de3d6', '#ff8a4d', '#f0f0f0'];
 
-/** rooms: code -> { code, users: Map<id, user>, tracks: {}, avail: {track: Set<id>}, needs: {track: Map<id,{bpm,sr}>} } */
+/** rooms (lancées uniquement) : code -> { code, users, tracks, bpm, avail, needs } */
 const rooms = new Map();
 let nextUserId = 1;
 
 function safeName(s) { return String(s || '').replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 64) || 'room'; }
 
-function loadRoom(code) {
-  const r = { code, users: new Map(), tracks: {}, bpm: 0, avail: {}, needs: {}, saveTimer: null };
-  try {
-    const raw = fs.readFileSync(path.join(DATA_DIR, safeName(code) + '.json'), 'utf8');
-    const saved = JSON.parse(raw);
-    if (saved && saved.tracks) r.tracks = saved.tracks;
-    if (saved && saved.bpm) r.bpm = saved.bpm;
-    log(`[${code}] état rechargé depuis le disque (${Object.keys(r.tracks).length} piste(s))`);
-  } catch (_) { /* nouveau salon */ }
+// --- Codes de room ------------------------------------------------------------
+// Une room existe seulement tant qu'elle est lancée : quelqu'un la crée (un code est
+// généré), les autres la rejoignent avec ce code. Quand tout le monde est parti, elle
+// reste ouverte ROOM_GRACE_MS (le temps d'une coupure réseau) puis elle est fermée.
+const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // sans 0/O ni 1/I
+const ROOM_GRACE_MS = 60 * 1000;
+
+function normaliseCode(c) { return String(c || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 12); }
+
+function newCode() {
+  for (;;) {
+    let c = '';
+    for (let i = 0; i < 6; i++) c += CODE_ALPHABET[Math.floor(Math.random() * CODE_ALPHABET.length)];
+    if (!rooms.has(c)) return c;
+  }
+}
+
+function createRoom(code) {
+  const r = { code, users: new Map(), tracks: {}, bpm: 0, avail: {}, needs: {}, saveTimer: null, closeTimer: null };
+  rooms.set(code, r);
+  log(`[${code}] room créée`);
   return r;
 }
 
-function getRoom(code) {
-  if (!rooms.has(code)) rooms.set(code, loadRoom(code));
-  return rooms.get(code);
+function closeRoomLater(room) {
+  clearTimeout(room.closeTimer);
+  room.closeTimer = setTimeout(() => {
+    if (room.users.size > 0) return;
+    rooms.delete(room.code);
+    clearTimeout(room.saveTimer);
+    fs.unlink(path.join(DATA_DIR, safeName(room.code) + '.json'), () => {});
+    log(`[${room.code}] room fermée (plus personne)`);
+  }, ROOM_GRACE_MS);
 }
 
 function scheduleSave(room) {
@@ -180,14 +198,26 @@ wss.on('connection', (ws, req) => {
     let msg;
     try { msg = JSON.parse(data.toString('utf8')); } catch (_) { return; }
 
-    if (msg.t === 'hello') {
+    if (msg.t === 'create' || msg.t === 'join') {
       if (room) return;
-      room = getRoom(String(msg.room || 'default').slice(0, 64));
+      if (msg.t === 'create') {
+        // Un code précis peut être demandé (tests) s'il est libre
+        const wanted = normaliseCode(msg.code);
+        room = createRoom(wanted.length >= 4 && !rooms.has(wanted) ? wanted : newCode());
+      } else {
+        room = rooms.get(normaliseCode(msg.code));
+        if (!room) {
+          send(ws, { t: 'error', code: 'room_not_found',
+                     message: 'Aucune room lancée avec ce code. Vérifie le code, ou demande à ton pote de créer la room.' });
+          return;
+        }
+      }
+      clearTimeout(room.closeTimer);
       const usedColors = new Set([...room.users.values()].map(u => u.color));
       const color = msg.color || COLORS.find(c => !usedColors.has(c)) || COLORS[nextUserId % COLORS.length];
       me = { id: 'u' + (nextUserId++), name: String(msg.name || 'Anonyme').slice(0, 32), color, focus: '', track: '', cursor: null, ws };
       room.users.set(me.id, me);
-      send(ws, { t: 'welcome', you: publicUser(me), users: [...room.users.values()].map(publicUser), state: { tracks: room.tracks, bpm: room.bpm } });
+      send(ws, { t: 'welcome', room: room.code, you: publicUser(me), users: [...room.users.values()].map(publicUser), state: { tracks: room.tracks, bpm: room.bpm } });
       broadcast(room, { t: 'user_join', user: publicUser(me) }, me.id);
       log(`[${room.code}] + ${me.name} (${me.id}) — ${room.users.size} connecté(s)`);
       return;
@@ -241,6 +271,7 @@ wss.on('connection', (ws, req) => {
     broadcast(room, { t: 'user_leave', id: me.id });
     for (const tr of touched) dispatchRenderJobs(room, tr);
     log(`[${room.code}] - ${me.name} (${me.id}) — ${room.users.size} connecté(s)`);
+    if (room.users.size === 0) closeRoomLater(room);
   });
 });
 

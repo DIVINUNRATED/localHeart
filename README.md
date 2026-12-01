@@ -22,6 +22,14 @@ Bosser à plusieurs sur les mêmes pistes, chacun dans son FL Studio, en direct.
 
 ---
 
+## Rooms
+
+1. **Toi** : ouvre localHeart, mets ton pseudo, clique **Créer une room**. Un code s'affiche (ex. `K7M-2QX`), avec **Copier**.
+2. **Ton pote** : ouvre localHeart, colle le code dans **Code de la room**, puis **Rejoindre**.
+3. Une room n'existe que tant qu'elle est lancée : quand tout le monde est parti, elle se ferme au bout d'une minute.
+
+Le serveur (lancé avec `lancer-serveur.command`) doit tourner sur ton Mac. Son adresse est déjà réglée dans le plugin (bouton **Serveur** pour la changer).
+
 ## Tester aujourd'hui
 
 ### 1. Toi (Mac) : lancer le serveur

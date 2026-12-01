@@ -89,13 +89,23 @@ public:
 
     enum class Status { offline, connecting, online };
 
-    void connect (const juce::String& server, const juce::String& room, const juce::String& name);
+    static constexpr const char* defaultServer = "wss://constrict-sprite-aviation.ngrok-free.dev";
+
+    /** Crée une nouvelle room : le serveur donne un code à partager. */
+    void createRoom (const juce::String& name);
+    /** Rejoint une room déjà lancée avec son code. */
+    void joinRoom (const juce::String& code, const juce::String& name);
+    /** Quitte la room. */
     void disconnect();
+
+    void setServer (const juce::String& url);
+    static juce::String formatCode (const juce::String& code);   // "K7M2QX" -> "K7M-2QX"
+    juce::String getLastError() const      { return lastError; }
 
     Status getStatus() const               { return status; }
     juce::String getStatusText() const     { return statusText; }
     juce::String getServer() const         { return server; }
-    juce::String getRoom() const           { return room; }
+    juce::String getRoom() const           { return room; }      // code de la room en cours
     juce::String getName() const           { return name; }
     juce::String getMyId() const           { return myId; }
     const std::map<juce::String, User>& getUsers() const { return users; }
@@ -149,6 +159,9 @@ private:
     juce::String statusText { "Hors ligne" };
     juce::String server, room, name, myId;
     bool wantConnected = false;
+    enum class Mode { create, join } mode = Mode::join;
+    juce::String lastError;
+    void begin (Mode m, const juce::String& code, const juce::String& name);
     int reconnectCountdown = 0;
 
     std::map<juce::String, User> users;

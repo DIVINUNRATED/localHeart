@@ -97,24 +97,23 @@ Session::Session()
     opts.osxLibrarySubFolder = "Application Support";
     settings = std::make_unique<juce::PropertiesFile> (opts);
 
-    server = settings->getValue ("server", "ws://localhost:8787");
-    room = settings->getValue ("room", "studio");
+    server = settings->getValue ("server", defaultServer);
     name = settings->getValue ("name", juce::SystemStats::getFullUserName().upToFirstOccurrenceOf (" ", false, false));
     if (name.isEmpty()) name = "Moi";
 
     // Variables d'environnement (utiles pour les tests)
     auto env = [] (const char* k) { return juce::SystemStats::getEnvironmentVariable (k, {}); };
     if (env ("LOCALHEART_SERVER").isNotEmpty()) server = env ("LOCALHEART_SERVER");
-    if (env ("LOCALHEART_ROOM").isNotEmpty())   room = env ("LOCALHEART_ROOM");
     if (env ("LOCALHEART_NAME").isNotEmpty())   name = env ("LOCALHEART_NAME");
 
-    // Reconnexion automatique si on était connecté la dernière fois
-    if (settings->getBoolValue ("autoConnect", false) || env ("LOCALHEART_AUTOCONNECT") == "1")
+    // Tests : créer / rejoindre une room automatiquement
+    if (env ("LOCALHEART_CREATE").isNotEmpty() || env ("LOCALHEART_JOIN").isNotEmpty())
     {
+        mode = env ("LOCALHEART_CREATE").isNotEmpty() ? Mode::create : Mode::join;
+        room = env (mode == Mode::create ? "LOCALHEART_CREATE" : "LOCALHEART_JOIN");
         wantConnected = true;
-        reconnectCountdown = 30; // laisse FL finir de charger le projet
+        reconnectCountdown = 30;
         status = Status::connecting;
-        statusText = juce::String::fromUTF8 ("Reconnexion…");
     }
 
     startTimerHz (60);
@@ -129,26 +128,39 @@ Session::~Session()
 void Session::saveSettings()
 {
     settings->setValue ("server", server);
-    settings->setValue ("room", room);
     settings->setValue ("name", name);
     settings->saveIfNeeded();
 }
 
-void Session::connect (const juce::String& s, const juce::String& r, const juce::String& n)
+void Session::setServer (const juce::String& url)
 {
-    server = s.trim();
-    room = r.trim();
-    name = n.trim();
-    if (! server.contains ("://")) server = "ws://" + server;
+    server = url.trim();
+    if (server.isEmpty()) server = defaultServer;
+    if (! server.contains ("://")) server = "wss://" + server;
     if (server.startsWithIgnoreCase ("https://")) server = "wss://" + server.substring (8);
     if (server.startsWithIgnoreCase ("http://"))  server = "ws://" + server.substring (7);
     saveSettings();
-    settings->setValue ("autoConnect", true);
-    settings->saveIfNeeded();
+}
 
+juce::String Session::formatCode (const juce::String& code)
+{
+    auto c = code.toUpperCase().retainCharacters ("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789");
+    return c.length() == 6 ? c.substring (0, 3) + "-" + c.substring (3) : c;
+}
+
+void Session::begin (Mode m, const juce::String& code, const juce::String& n)
+{
+    name = n.trim().isNotEmpty() ? n.trim() : name;
+    saveSettings();
+    mode = m;
+    room = code.toUpperCase().retainCharacters ("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789");
+    lastError.clear();
     wantConnected = true;
     startConnection();
 }
+
+void Session::createRoom (const juce::String& n)                          { begin (Mode::create, {}, n); }
+void Session::joinRoom (const juce::String& code, const juce::String& n)  { begin (Mode::join, code, n); }
 
 void Session::startConnection()
 {
@@ -170,11 +182,11 @@ void Session::startConnection()
 void Session::disconnect()
 {
     wantConnected = false;
-    settings->setValue ("autoConnect", false);
-    settings->saveIfNeeded();
     ws.reset();
     status = Status::offline;
     statusText = "Hors ligne";
+    room.clear();
+    sharedBpm = 0.0;
     users.clear();
     myId.clear();
     sendChangeMessage();
@@ -465,8 +477,9 @@ void Session::timerCallback()
     {
         statusText = juce::String::fromUTF8 ("Connecté, entrée dans le salon…");
         auto* m = new juce::DynamicObject();
-        m->setProperty ("t", "hello");
-        m->setProperty ("room", room);
+        // Après une coupure, on revient dans la même room (même si on l'avait créée)
+        m->setProperty ("t", mode == Mode::create ? "create" : "join");
+        m->setProperty ("code", room);
         m->setProperty ("name", name);
         ws->sendText (juce::JSON::toString (juce::var (m), true));
         sendChangeMessage();
@@ -553,7 +566,9 @@ void Session::handleWelcome (const juce::var& msg)
     }
 
     status = Status::online;
-    statusText = juce::String::fromUTF8 ("En ligne · salon « ") + room + juce::String::fromUTF8 (" »");
+    room = msg.getProperty ("room", room).toString();
+    mode = Mode::join;   // en cas de coupure : on rejoint cette room
+    statusText = juce::String::fromUTF8 ("En ligne · room ") + formatCode (room);
 
     for (auto& t : toPublish)
         publishTrack (t);
@@ -573,6 +588,16 @@ void Session::handleText (const juce::String& text)
     if (t == "welcome")
     {
         handleWelcome (msg);
+    }
+    else if (t == "error")
+    {
+        lastError = msg.getProperty ("message", "Erreur").toString();
+        wantConnected = false;
+        ws.reset();
+        status = Status::offline;
+        statusText = lastError;
+        room.clear();
+        sendChangeMessage();
     }
     else if (t == "op")
     {

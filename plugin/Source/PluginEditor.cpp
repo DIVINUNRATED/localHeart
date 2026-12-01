@@ -564,13 +564,22 @@ LocalHeartEditor::LocalHeartEditor (LocalHeartProcessor& p)
         addAndMakeVisible (ed);
     };
 
-    setupCapsLabel (serverLbl, "SERVEUR");
-    setupCapsLabel (roomLbl, "SALON");
     setupCapsLabel (nameLbl, "PSEUDO");
+    setupCapsLabel (codeLbl, "CODE DE LA ROOM");
     setupCapsLabel (bpmLbl, "BPM");
-    setupEdit (serverEdit, s.getServer());
-    setupEdit (roomEdit, s.getRoom());
     setupEdit (nameEdit, s.getName());
+    setupEdit (codeEdit, "");
+    codeEdit.setFont (font (15.0f, 600, 0.08f));
+    codeEdit.setInputRestrictions (7, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-");
+    codeEdit.setTextToShowWhenEmpty ("ex : K7M-2QX", faint);
+    codeEdit.onReturnKey = [this] { joinBtn.triggerClick(); };
+
+    orLbl.setText ("ou", juce::dontSendNotification);
+    orLbl.setFont (font (12.0f, 500));
+    orLbl.setColour (juce::Label::textColourId, faint);
+    orLbl.setJustificationType (juce::Justification::centred);
+    addAndMakeVisible (orLbl);
+
     setupEdit (bpmEdit, "");
     bpmEdit.setInputRestrictions (6, "0123456789.");
     bpmEdit.setJustification (juce::Justification::centred);
@@ -588,15 +597,32 @@ LocalHeartEditor::LocalHeartEditor (LocalHeartProcessor& p)
     bpmEdit.onReturnKey = [this, applyBpm] { applyBpm(); bpmEdit.unfocusAllComponents(); };
     bpmEdit.onFocusLost = applyBpm;
 
-    connectBtn.onClick = [this]
+    createBtn.setButtonText (u8 ("Cr\xc3\xa9" "er une room"));
+    createBtn.setColour (juce::TextButton::buttonColourId, green);
+    createBtn.setTooltip (u8 ("Lance une nouvelle room et donne un code \xc3\xa0 partager"));
+    createBtn.onClick = [this] { proc.getSession().createRoom (nameEdit.getText()); };
+    joinBtn.setTooltip ("Rejoindre la room de ton pote avec son code");
+    joinBtn.onClick = [this]
     {
-        auto& se = proc.getSession();
-        if (se.getStatus() == lh::Session::Status::offline)
-            se.connect (serverEdit.getText(), roomEdit.getText(), nameEdit.getText());
-        else
-            se.disconnect();
+        auto code = codeEdit.getText().trim();
+        if (code.isEmpty()) { codeEdit.grabKeyboardFocus(); return; }
+        proc.getSession().joinRoom (code, nameEdit.getText());
     };
-    addAndMakeVisible (connectBtn);
+    leaveBtn.onClick = [this] { proc.getSession().disconnect(); };
+    copyBtn.setTooltip ("Copier le code pour l'envoyer");
+    copyBtn.onClick = [this]
+    {
+        juce::SystemClipboard::copyTextToClipboard (lh::Session::formatCode (proc.getSession().getRoom()));
+        copyBtn.setButtonText (u8 ("Copi\xc3\xa9 \xe2\x9c\x93"));
+        juce::Timer::callAfterDelay (1500, [safe = juce::Component::SafePointer<juce::TextButton> (&copyBtn)]
+        {
+            if (safe != nullptr) safe->setButtonText ("Copier");
+        });
+    };
+    settingsBtn.setTooltip ("Adresse du serveur localHeart");
+    settingsBtn.onClick = [this] { showServerSettings(); };
+    for (auto* b : { &createBtn, &joinBtn, &leaveBtn, &copyBtn, &settingsBtn })
+        addAndMakeVisible (b);
 
     statusLbl.setFont (font (12.0f, 500));
     statusLbl.setJustificationType (juce::Justification::centredRight);
@@ -759,6 +785,21 @@ void LocalHeartEditor::paint (juce::Graphics& g)
     g.drawVerticalLine (brandArea.getRight() + 12, (float) headerArea.getY() + 16.0f, (float) headerArea.getBottom() - 16.0f);
     paintUsers (g, usersArea);
 
+    // Code de la room (quand on est dedans)
+    if (! roomCodeArea.isEmpty())
+    {
+        auto& se = proc.getSession();
+        auto r = roomCodeArea.toFloat().reduced (0.5f);
+        g.setColour (juce::Colour (0xff0b1f16));
+        g.fillRoundedRectangle (r, 6.0f);
+        g.setColour (greenHi);
+        g.drawRoundedRectangle (r, 6.0f, 1.0f);
+        const auto code = se.getRoom().isNotEmpty() ? lh::Session::formatCode (se.getRoom()) : u8 ("\xe2\x80\xa6");
+        g.setColour (mint);
+        g.setFont (font (18.0f, 700, 0.12f));
+        g.drawText (code, roomCodeArea, juce::Justification::centred);
+    }
+
     // Rack
     g.setColour (panel);
     g.fillRect (rackArea);
@@ -852,7 +893,7 @@ void LocalHeartEditor::paintUsers (juce::Graphics& g, juce::Rectangle<int> area)
     {
         g.setFont (font (12.0f, 400));
         g.setColour (dim);
-        g.drawText (u8 ("Personne connect\xc3\xa9 \xe2\x80\x94 entre le serveur et un salon, puis Connecter."),
+        g.drawText (u8 ("Personne connect\xc3\xa9 \xe2\x80\x94 cr\xc3\xa9" "e une room, ou entre le code de ton pote puis Rejoindre."),
                     area, juce::Justification::centredLeft);
         return;
     }
@@ -895,21 +936,36 @@ void LocalHeartEditor::resized()
 
     auto labels = head.withY (headerArea.getY() + 16).withHeight (16);
     auto fields = head.withY (headerArea.getY() + 34).withHeight (34);
+    const bool online = proc.getSession().getStatus() != lh::Session::Status::offline;
 
-    auto pair = [&] (int w, juce::Label& l, juce::Component& c, bool fromRight)
+    auto take = [&] (int w, juce::Label* l, juce::Component* c, int gap = 10)
     {
-        if (fromRight) { l.setBounds (labels.removeFromRight (w)); c.setBounds (fields.removeFromRight (w));
-                         labels.removeFromRight (10); fields.removeFromRight (10); }
-        else           { l.setBounds (labels.removeFromLeft (w));  c.setBounds (fields.removeFromLeft (w)); }
+        auto lr = labels.removeFromLeft (w); auto fr = fields.removeFromLeft (w);
+        if (l != nullptr) l->setBounds (lr);
+        if (c != nullptr) c->setBounds (fr);
+        labels.removeFromLeft (gap); fields.removeFromLeft (gap);
+        return fr;
     };
 
-    connectBtn.setBounds (fields.removeFromRight (132));
-    labels.removeFromRight (132);
-    labels.removeFromRight (12); fields.removeFromRight (12);
-    pair (72, bpmLbl, bpmEdit, true);
-    pair (132, nameLbl, nameEdit, true);
-    pair (132, roomLbl, roomEdit, true);
-    pair (fields.getWidth(), serverLbl, serverEdit, false);
+    settingsBtn.setBounds (fields.removeFromRight (78));
+    labels.removeFromRight (88); fields.removeFromRight (10);
+
+    take (150, &nameLbl, &nameEdit, 16);
+    if (! online)
+    {
+        take (150, nullptr, &createBtn, 4);
+        take (34, nullptr, &orLbl, 4);
+        take (140, &codeLbl, &codeEdit, 6);
+        take (110, nullptr, &joinBtn, 16);
+        roomCodeArea = {};
+    }
+    else
+    {
+        roomCodeArea = take (170, &codeLbl, nullptr, 6);
+        take (84, nullptr, &copyBtn, 16);
+        take (110, nullptr, &leaveBtn, 16);
+    }
+    take (72, &bpmLbl, &bpmEdit, 0);
 
     auto rowB = head.withY (headerArea.getY() + 78).withHeight (34);
     statusLbl.setBounds (rowB.removeFromRight (300));
@@ -982,10 +1038,19 @@ void LocalHeartEditor::refresh()
 {
     auto& s = proc.getSession();
     const bool online = s.getStatus() == lh::Session::Status::online;
-    connectBtn.setButtonText (s.getStatus() == lh::Session::Status::offline ? "Connecter" : u8 ("D\xc3\xa9" "connecter"));
-    connectBtn.setColour (juce::TextButton::buttonColourId, online ? green : panel2);
+    const bool inRoom = s.getStatus() != lh::Session::Status::offline;
+    createBtn.setVisible (! inRoom);
+    orLbl.setVisible (! inRoom);
+    codeEdit.setVisible (! inRoom);
+    joinBtn.setVisible (! inRoom);
+    copyBtn.setVisible (inRoom && s.getRoom().isNotEmpty());
+    leaveBtn.setVisible (inRoom);
+    leaveBtn.setButtonText (online ? "Quitter" : "Annuler");
+    nameEdit.setEnabled (! inRoom);
+    codeLbl.setText (inRoom ? "ROOM" : "CODE DE LA ROOM", juce::dontSendNotification);
+    if (inRoom != (roomCodeArea.getWidth() > 0)) resized();
     statusLbl.setText (s.getStatusText(), juce::dontSendNotification);
-    statusLbl.setColour (juce::Label::textColourId, online ? mint : dim);
+    statusLbl.setColour (juce::Label::textColourId, online ? mint : (s.getLastError().isNotEmpty() ? warn : dim));
 
     if (! trackEdit.hasKeyboardFocus (true))
         trackEdit.setText (proc.getTrackId(), false);
@@ -1109,4 +1174,53 @@ void LocalHeartEditor::showPluginMenu (int slot)
         if (result > 0 && result <= flat.size())
             proc.loadPlugin (slot, flat[result - 1]);
     });
+}
+
+//==============================================================================
+namespace
+{
+    // Petite fenêtre pour changer l'adresse du serveur
+    struct ServerSettings final : public juce::Component
+    {
+        ServerSettings (lh::Session& se) : session (se)
+        {
+            title.setText ("ADRESSE DU SERVEUR", juce::dontSendNotification);
+            title.setFont (caps (9.5f));
+            title.setColour (juce::Label::textColourId, dim);
+            addAndMakeVisible (title);
+            edit.setFont (font (13.0f, 500));
+            edit.setText (se.getServer(), false);
+            edit.setIndents (8, 0);
+            edit.setJustification (juce::Justification::centredLeft);
+            addAndMakeVisible (edit);
+            ok.setColour (juce::TextButton::buttonColourId, green);
+            ok.onClick = [this] { session.setServer (edit.getText()); if (auto* cb = findParentComponentOfClass<juce::CallOutBox>()) cb->dismiss(); };
+            reset.onClick = [this] { edit.setText (lh::Session::defaultServer, false); };
+            addAndMakeVisible (ok);
+            addAndMakeVisible (reset);
+            setSize (420, 104);
+        }
+        void resized() override
+        {
+            auto r = getLocalBounds().reduced (12);
+            title.setBounds (r.removeFromTop (16));
+            r.removeFromTop (4);
+            edit.setBounds (r.removeFromTop (30));
+            r.removeFromTop (8);
+            ok.setBounds (r.removeFromRight (80));
+            r.removeFromRight (8);
+            reset.setBounds (r.removeFromRight (110));
+        }
+        lh::Session& session;
+        juce::Label title;
+        juce::TextEditor edit;
+        juce::TextButton ok { "OK" }, reset { u8 ("Par d\xc3\xa9" "faut") };
+    };
+}
+
+void LocalHeartEditor::showServerSettings()
+{
+    auto content = std::make_unique<ServerSettings> (proc.getSession());
+    content->setLookAndFeel (&laf);
+    juce::CallOutBox::launchAsynchronously (std::move (content), settingsBtn.getScreenBounds(), nullptr);
 }

@@ -6,9 +6,6 @@ namespace
 {
     juce::String u8 (const char* s) { return juce::String::fromUTF8 (s); }
 
-    // Couleurs des participants : tons vieillis (toi = blanc os)
-    const juce::Colour userPalette[] = { juce::Colour (0xff9cc7a4), juce::Colour (0xffd8c08a), juce::Colour (0xff86a9b8),
-                                         juce::Colour (0xffc98f7c), juce::Colour (0xffb3b98a), juce::Colour (0xffb59ec4) };
 
     // --- Icônes ---------------------------------------------------------------
     juce::Path selectIcon()
@@ -151,9 +148,11 @@ LocalHeartEditor::LocalHeartEditor (LocalHeartProcessor& p)
     setupCapsLabel (bpmLbl, "BPM");
     setupEdit (nameEdit, s.getName());
     setupEdit (codeEdit, "");
-    codeEdit.setFont (font (15.0f, 600, 0.10f));
+    codeEdit.setFont (lcdFont (26.0f));
+    codeEdit.setColour (juce::TextEditor::backgroundColourId, lcdBg);
+    codeEdit.setColour (juce::TextEditor::textColourId, lcdGreen);
     codeEdit.setInputRestrictions (7, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-");
-    codeEdit.setTextToShowWhenEmpty ("K7M-2QX", faint);
+    codeEdit.setTextToShowWhenEmpty ("K7M-2QX", lcdGreen.withAlpha (0.25f));
     codeEdit.onReturnKey = [this] { joinBtn.triggerClick(); };
 
     orLbl.setText ("ou", juce::dontSendNotification);
@@ -166,7 +165,9 @@ LocalHeartEditor::LocalHeartEditor (LocalHeartProcessor& p)
     bpmEdit.setInputRestrictions (6, "0123456789.");
     bpmEdit.setJustification (juce::Justification::centred);
     bpmEdit.setIndents (0, 0);
-    bpmEdit.setFont (font (15.0f, 600));
+    bpmEdit.setFont (lcdFont (28.0f));
+    bpmEdit.setColour (juce::TextEditor::backgroundColourId, lcdBg);
+    bpmEdit.setColour (juce::TextEditor::textColourId, lcdGreen);
     bpmEdit.setTooltip (u8 ("Tempo commun de la session (Entr\xc3\xa9" "e pour l'envoyer)"));
     auto applyBpm = [this]
     {
@@ -180,7 +181,7 @@ LocalHeartEditor::LocalHeartEditor (LocalHeartProcessor& p)
     bpmEdit.onFocusLost = applyBpm;
 
     createBtn.setButtonText (u8 ("Cr\xc3\xa9" "er une room"));
-    createBtn.setColour (juce::TextButton::buttonColourId, green);
+    createBtn.setColour (juce::TextButton::buttonColourId, juce::Colour (0xff2c8a4a));
     createBtn.setTooltip (u8 ("Lance une room et donne un code \xc3\xa0 envoyer \xc3\xa0 ton pote"));
     createBtn.onClick = [this] { proc.getSession().createRoom (nameEdit.getText()); };
     joinBtn.setButtonText ("Rejoindre");
@@ -222,7 +223,7 @@ LocalHeartEditor::LocalHeartEditor (LocalHeartProcessor& p)
     setupCapsLabel (loopLbl, "LONGUEUR");
     setupCapsLabel (gridLbl, "GRILLE");
     setupEdit (trackEdit, proc.getTrackId());
-    trackEdit.setFont (title (16.0f));
+    trackEdit.setFont (caps (17.0f));
     trackEdit.onReturnKey = [this] { proc.setTrackId (trackEdit.getText()); trackEdit.unfocusAllComponents(); };
     trackEdit.onFocusLost = [this] { proc.setTrackId (trackEdit.getText()); };
 
@@ -255,6 +256,9 @@ LocalHeartEditor::LocalHeartEditor (LocalHeartProcessor& p)
     zoomInBtn   = std::make_unique<IconButton> ("Zoom + (Ctrl + molette)", zoomIcon (true));
     zoomOutBtn  = std::make_unique<IconButton> ("Zoom -", zoomIcon (false));
     fitBtn      = std::make_unique<IconButton> ("Tout voir", fitIcon());
+    toolSelect->colour = ledBlue;  toolDraw->colour = ledGreen;  toolCut->colour = ledRed;
+    toolChop->colour = ledOrange;  toolStretch->colour = ledYellow;  loopBtn->colour = ledCyan;
+    zoomInBtn->colour = zoomOutBtn->colour = fitBtn->colour = juce::Colour (0xffd8dce2);
     toolSelect->onClick  = [this] { setTool (SharedPianoRoll::Tool::select); };
     toolDraw->onClick    = [this] { setTool (SharedPianoRoll::Tool::draw); };
     toolCut->onClick     = [this] { setTool (SharedPianoRoll::Tool::cut); };
@@ -379,15 +383,15 @@ LocalHeartEditor::~LocalHeartEditor()
 juce::Colour LocalHeartEditor::colourForUser (const juce::String& id) const
 {
     auto& s = proc.getSession();
-    if (id.isEmpty() || id == s.getMyId()) return text;
+    if (id.isEmpty() || id == s.getMyId()) return accent();       // toi : couleur d'accent
     int i = 0;
     for (auto& [uid, u] : s.getUsers())
     {
         if (uid == s.getMyId()) continue;
-        if (uid == id) return userPalette[i % 6];
+        if (uid == id) return padColour (i + 1 + (padColour (i + 1) == accent() ? 1 : 0));
         ++i;
     }
-    return juce::Colour (0xff7c8670);
+    return juce::Colour (0xff8e959f);
 }
 
 void LocalHeartEditor::setTool (SharedPianoRoll::Tool t)
@@ -406,8 +410,10 @@ void LocalHeartEditor::setSideTab (int t)
     sideTab = t;
     tracksPanel.setVisible (t == 0);
     midiPanel.setVisible (t == 1);
-    tabTracks.setColour (juce::TextButton::buttonColourId, t == 0 ? green : panel2);
-    tabMidi.setColour (juce::TextButton::buttonColourId, t == 1 ? green : panel2);
+    tabTracks.setColour (juce::TextButton::buttonColourId, t == 0 ? juce::Colour (0xff4a525e) : panel2);
+    tabMidi.setColour (juce::TextButton::buttonColourId, t == 1 ? juce::Colour (0xff4a525e) : panel2);
+    tabTracks.setColour (juce::TextButton::textColourOffId, t == 0 ? text : dim);
+    tabMidi.setColour (juce::TextButton::textColourOffId, t == 1 ? text : dim);
 }
 
 void LocalHeartEditor::applyUiSettings()
@@ -426,9 +432,11 @@ void LocalHeartEditor::applyUiSettings()
 //==============================================================================
 void LocalHeartEditor::paint (juce::Graphics& g)
 {
-    g.fillAll (bg);
+    // Châssis
+    juce::ColourGradient chassis (juce::Colour (0xff1d2024), 0.0f, 0.0f, juce::Colour (0xff121417), 0.0f, (float) getHeight(), false);
+    g.setGradientFill (chassis);
+    g.fillAll();
 
-    // Arrière-plan choisi
     if (background.isValid())
     {
         g.setOpacity (ui->backgroundOpacity());
@@ -436,69 +444,95 @@ void LocalHeartEditor::paint (juce::Graphics& g)
         g.setOpacity (1.0f);
     }
 
-    // Laque craquelée
-    if (! texture.isValid() || texture.getWidth() < getWidth() || texture.getHeight() < getHeight()
-        || std::abs (textureCrackle - ui->crackle()) > 1.0e-3)
+    // Modules
+    module (g, headerArea.reduced (8, 8).toFloat(), 12.0f);
+    module (g, rackArea.reduced (8, 0).withTrimmedBottom (8).toFloat(), 12.0f);
+    auto screen = trackBarArea.getUnion (viewport.getBounds()).getUnion (ruler.getBounds());
+    module (g, screen.expanded (8, 0).withTrimmedBottom (-8).toFloat(), 12.0f);
+    recess (g, ruler.getBounds().getUnion (viewport.getBounds()).expanded (3).toFloat(), 6.0f, juce::Colour (0xff0b0c0e));
+
+    // Usure optionnelle
+    if (ui->crackle() > 0.02f)
     {
-        textureCrackle = ui->crackle();
-        texture = makeCrackle (getWidth(), getHeight(), textureCrackle);
+        if (! texture.isValid() || texture.getWidth() < getWidth() || texture.getHeight() < getHeight()
+            || std::abs (textureCrackle - ui->crackle()) > 1.0e-3)
+        {
+            textureCrackle = ui->crackle();
+            texture = makeCrackle (getWidth(), getHeight(), textureCrackle);
+        }
+        g.drawImageAt (texture, 0, 0);
     }
 
-    // Panneaux (vert bouteille, translucides)
-    g.setColour (panel.withAlpha (background.isValid() ? 0.78f : 0.94f));
-    g.fillRect (headerArea);
-    g.fillRect (rackArea);
-    g.setColour (bg.withAlpha (background.isValid() ? 0.6f : 0.9f));
-    g.fillRect (trackBarArea);
-
-    g.drawImageAt (texture, 0, 0);
-
-    // Filets
-    g.setColour (juce::Colours::black);
-    g.fillRect (0, headerArea.getBottom() - 2, getWidth(), 2);
-    g.setColour (line.withAlpha (0.6f));
-    g.drawHorizontalLine (headerArea.getBottom(), 0.0f, (float) getWidth());
-    g.setColour (juce::Colours::black);
-    g.fillRect (ui->rackOnRight() ? rackArea.getX() : rackArea.getRight() - 2, rackArea.getY(), 2, rackArea.getHeight());
-
     paintBrand (g, brandArea);
-    g.setColour (line);
-    g.drawVerticalLine (brandArea.getRight() + 12, (float) headerArea.getY() + 18.0f, (float) headerArea.getBottom() - 18.0f);
     paintUsers (g, usersArea);
 
-    // Code de la room
+    // Voyant de connexion
+    {
+        auto& se = proc.getSession();
+        const bool online = se.getStatus() == lh::Session::Status::online;
+        const bool connecting = se.getStatus() == lh::Session::Status::connecting;
+        led (g, { (float) statusLbl.getRight() + 10.0f, (float) statusLbl.getBounds().getCentreY() }, 4.5f,
+             online ? ledGreen : connecting ? ledYellow : ledRed, online || connecting || se.getLastError().isNotEmpty());
+    }
+
+    // Code de la room sur écran LCD
     if (! roomCodeArea.isEmpty())
     {
         auto& se = proc.getSession();
-        plate (g, roomCodeArea.toFloat(), juce::Colour (0xff0a1a12), true);
-        const auto code = se.getRoom().isNotEmpty() ? lh::Session::formatCode (se.getRoom()) : u8 ("\xe2\x80\xa6");
-        g.setColour (accent().brighter (0.3f));
-        g.setFont (title (22.0f, 0.12f));
-        g.drawText (code, roomCodeArea, juce::Justification::centred);
+        lcd (g, roomCodeArea.toFloat());
+        const auto code = se.getRoom().isNotEmpty() ? lh::Session::formatCode (se.getRoom()) : juce::String ("....");
+        lcdText (g, code, roomCodeArea, 30.0f);
+    }
+
+    // Voyants des slots du rack
+    auto& t = proc.getTrack();
+    for (int i = 0; i < lh::kNumSlots; ++i)
+    {
+        auto b = rows[(size_t) i].pluginBtn.getBounds();
+        const auto st = proc.getSlotStatus (i);
+        const bool builtin = i == 0 && ! t.slots[0].used;
+        led (g, { (float) b.getX() - 11.0f, (float) b.getCentreY() }, 4.0f,
+             st == LocalHeartProcessor::SlotStatus::missing ? ledOrange : ledGreen,
+             st != LocalHeartProcessor::SlotStatus::empty || builtin);
     }
 
     // Barre de scan
     auto& lib = proc.getLibrary();
     if (lib.isScanning())
     {
-        plate (g, scanBarArea.toFloat(), juce::Colour (0xff0c120e), true);
+        recess (g, scanBarArea.toFloat(), 2.5f);
         g.setColour (accent());
-        g.fillRect (scanBarArea.toFloat().reduced (1.0f).withWidth ((scanBarArea.getWidth() - 2) * lib.getProgress()));
+        g.fillRoundedRectangle (scanBarArea.toFloat().reduced (1.0f).withWidth ((scanBarArea.getWidth() - 2) * lib.getProgress()), 2.0f);
     }
-
-    // Titres du panneau latéral
-    g.setColour (line);
-    g.fillRect (sideArea.getX(), sideArea.getY() - 14, sideArea.getWidth(), 1);
 }
 
 void LocalHeartEditor::paintBrand (juce::Graphics& g, juce::Rectangle<int> area)
 {
-    // Logo (la main) dans un médaillon, au-dessus du nom
-    const float d = 58.0f;
-    juce::Rectangle<float> badge (area.getCentreX() - d * 0.5f, (float) area.getY() + 12.0f, d, d);
-    g.setColour (juce::Colours::black);
-    g.fillEllipse (badge.expanded (4.0f));
-    g.setColour (ivory);
+    // Plaque blanche : logo + nom
+    auto plateR = area.toFloat().reduced (0.0f, 16.0f);
+    juce::Path p;
+    p.addRoundedRectangle (plateR, 8.0f);
+    juce::DropShadow (juce::Colours::black.withAlpha (0.5f), 10, { 0, 3 }).drawForPath (g, p);
+    juce::ColourGradient cg (juce::Colour (0xfff4f5f6), 0.0f, plateR.getY(), juce::Colour (0xffd9dbde), 0.0f, plateR.getBottom(), false);
+    g.setGradientFill (cg);
+    g.fillPath (p);
+    g.setColour (juce::Colours::black.withAlpha (0.35f));
+    g.strokePath (p, juce::PathStrokeType (1.0f));
+
+    // vis aux coins
+    for (auto c : { plateR.getTopLeft() + juce::Point<float> (9, 9), plateR.getTopRight() + juce::Point<float> (-9, 9),
+                    plateR.getBottomLeft() + juce::Point<float> (9, -9), plateR.getBottomRight() + juce::Point<float> (-9, -9) })
+    {
+        juce::ColourGradient sg (juce::Colour (0xffb9bcc1), c.x - 2, c.y - 2, juce::Colour (0xff70747a), c.x + 2, c.y + 2, false);
+        g.setGradientFill (sg);
+        g.fillEllipse (c.x - 3.0f, c.y - 3.0f, 6.0f, 6.0f);
+        g.setColour (juce::Colour (0xff4a4e54));
+        g.drawLine (c.x - 2.0f, c.y + 2.0f, c.x + 2.0f, c.y - 2.0f, 1.0f);
+    }
+
+    const float d = 44.0f;
+    juce::Rectangle<float> badge (plateR.getCentreX() - d * 0.5f, plateR.getY() + 8.0f, d, d);
+    g.setColour (juce::Colours::white);
     g.fillEllipse (badge);
     if (logo.isValid())
     {
@@ -506,21 +540,17 @@ void LocalHeartEditor::paintBrand (juce::Graphics& g, juce::Rectangle<int> area)
         juce::Path clipPath;
         clipPath.addEllipse (badge);
         g.reduceClipRegion (clipPath);
-        g.setOpacity (0.92f);
-        g.drawImage (logo, badge.reduced (3.0f), juce::RectanglePlacement::centred);
-        // patine : un peu de sépia par-dessus
-        g.setColour (juce::Colour (0xff8a6d3b).withAlpha (0.16f));
-        g.fillEllipse (badge);
+        g.drawImage (logo, badge.reduced (2.0f), juce::RectanglePlacement::centred);
     }
-    g.setColour (accent().withAlpha (0.8f));
-    g.drawEllipse (badge.expanded (2.0f), 1.2f);
+    g.setColour (cardText);
+    g.drawEllipse (badge, 1.5f);
 
-    g.setFont (title (21.0f));
-    g.setColour (text);
-    g.drawText ("localHeart", area.withY ((int) badge.getBottom() + 6).withHeight (24), juce::Justification::centred);
-    g.setFont (caps (9.0f));
-    g.setColour (faint);
-    g.drawText ("SESSION LIVE", area.withY ((int) badge.getBottom() + 30).withHeight (12), juce::Justification::centred);
+    g.setColour (cardText);
+    g.setFont (title (19.0f, -0.01f));
+    g.drawText ("localHeart", plateR.withY (badge.getBottom() + 2.0f).withHeight (22.0f), juce::Justification::centred);
+    g.setColour (juce::Colour (0xff6b7079));
+    g.setFont (caps (9.5f));
+    g.drawText ("SESSION LIVE  //  LH-1", plateR.withY (badge.getBottom() + 22.0f).withHeight (12.0f), juce::Justification::centred);
 }
 
 void LocalHeartEditor::paintUsers (juce::Graphics& g, juce::Rectangle<int> area)
@@ -530,9 +560,9 @@ void LocalHeartEditor::paintUsers (juce::Graphics& g, juce::Rectangle<int> area)
 
     if (s.getUsers().empty())
     {
-        g.setFont (font (11.5f));
+        g.setFont (font (12.0f));
         g.setColour (dim);
-        g.drawText (u8 ("Personne connect\xc3\xa9 \xe2\x80\x94 cr\xc3\xa9" "e une room, ou entre le code de ton pote puis Rejoindre."),
+        g.drawText (juce::String::fromUTF8 ("Personne connect\xc3\xa9 \xe2\x80\x94 cr\xc3\xa9" "e une room, ou entre le code de ton pote puis Rejoindre."),
                     area, juce::Justification::centredLeft);
         return;
     }
@@ -540,21 +570,18 @@ void LocalHeartEditor::paintUsers (juce::Graphics& g, juce::Rectangle<int> area)
     for (auto& [id, u] : s.getUsers())
     {
         const bool me = id == s.getMyId();
-        auto label = u.name + (me ? " (toi)" : "");
-        auto focus = u.focus.isNotEmpty() ? u.focus : u8 ("\xe2\x80\xa6");
-        auto fName = title (14.0f), fFocus = font (10.0f);
+        auto label = u.name.toUpperCase() + (me ? " (TOI)" : "");
+        auto focus = u.focus.isNotEmpty() ? u.focus : juce::String ("...");
+        auto fName = caps (13.0f), fFocus = font (10.5f);
         const int w = juce::jmax (juce::GlyphArrangement::getStringWidthInt (fName, label),
-                                  juce::GlyphArrangement::getStringWidthInt (fFocus, focus)) + 38;
+                                  juce::GlyphArrangement::getStringWidthInt (fFocus, focus)) + 40;
         juce::Rectangle<int> chip (x, area.getY() + 1, w, area.getHeight() - 2);
         if (chip.getRight() > area.getRight()) break;
-        plate (g, chip.toFloat(), panel2);
-        g.setColour (colourForUser (id));
-        g.fillEllipse ((float) chip.getX() + 11.0f, (float) chip.getCentreY() - 4.5f, 9.0f, 9.0f);
-        g.setColour (juce::Colours::black);
-        g.drawEllipse ((float) chip.getX() + 11.0f, (float) chip.getCentreY() - 4.5f, 9.0f, 9.0f, 1.0f);
+        recess (g, chip.toFloat(), 8.0f, juce::Colour (0xff1a1d21));
+        led (g, { (float) chip.getX() + 15.0f, (float) chip.getCentreY() }, 4.5f, colourForUser (id), true);
         g.setColour (text);
         g.setFont (fName);
-        g.drawText (label, chip.getX() + 28, chip.getY() + 2, w - 32, chip.getHeight() / 2, juce::Justification::bottomLeft);
+        g.drawText (label, chip.getX() + 28, chip.getY() + 3, w - 32, chip.getHeight() / 2 - 1, juce::Justification::bottomLeft);
         g.setColour (dim);
         g.setFont (fFocus);
         g.drawText (focus, chip.getX() + 28, chip.getCentreY() + 1, w - 32, chip.getHeight() / 2 - 3, juce::Justification::topLeft);
@@ -608,6 +635,7 @@ void LocalHeartEditor::resized()
     take (74, &bpmLbl, &bpmEdit, 0);
 
     auto rowB = head.withY (headerArea.getY() + 84).withHeight (34);
+    rowB.removeFromRight (22);                  // voyant de connexion
     statusLbl.setBounds (rowB.removeFromRight (300));
     usersArea = rowB;
 
@@ -627,6 +655,7 @@ void LocalHeartEditor::resized()
         ln.removeFromRight (5);
         row.editBtn.setBounds (ln.removeFromRight (66));
         ln.removeFromRight (5);
+        ln.removeFromLeft (20);                 // voyant
         row.pluginBtn.setBounds (ln);
         left.removeFromTop (9);
     }

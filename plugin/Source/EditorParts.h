@@ -10,6 +10,7 @@ public:
     void paintButton (juce::Graphics&, bool over, bool down) override;
     juce::Path icon;
     bool filled;
+    juce::Colour colour { theme::ledGreen };
 };
 
 //==============================================================================
@@ -76,7 +77,9 @@ private:
     LocalHeartProcessor& proc;
     juce::TextButton addBtn;
     int hoverRow = -1;
-    static constexpr int rowH = 40;
+    int cellAt (juce::Point<int>) const;
+    juce::Rectangle<int> cellBounds (int i) const;
+    static constexpr int rowH = 40, cols = 3, cellH = 86;
 };
 
 //==============================================================================

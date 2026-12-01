@@ -44,9 +44,10 @@ juce_add_binary_data(lh_assets
     HEADER_NAME BinaryData.h
     NAMESPACE BinaryData
     SOURCES
-        Resources/SpecialElite.ttf
-        Resources/PlexMono-400.ttf
-        Resources/PlexMono-600.ttf
+        Resources/Barlow-400.ttf
+        Resources/Barlow-600.ttf
+        Resources/BarlowCond-600.ttf
+        Resources/VT323.ttf
         Resources/logo-hand.png)
 set_target_properties(lh_assets PROPERTIES POSITION_INDEPENDENT_CODE ON)
 

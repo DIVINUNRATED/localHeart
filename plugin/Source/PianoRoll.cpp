@@ -266,7 +266,7 @@ void SharedPianoRoll::paintKeyboard (juce::Graphics& g, juce::Rectangle<int> cli
     const int active = proc.getAuditionPitch();
     const int hoverPitch = hover.x >= 0 && inKeyboard (hover.x) ? yToPitch (hover.y) : -1;
 
-    g.setColour (juce::Colour (0xff1c1a15));
+    g.setColour (juce::Colour (0xff0d0e10));
     g.fillRect (x0, clip.getY(), keysW, clip.getHeight());
 
     // Touches blanches en ivoire vieilli : 7 par octave sur la hauteur de 12 demi-tons
@@ -286,20 +286,20 @@ void SharedPianoRoll::paintKeyboard (juce::Graphics& g, juce::Rectangle<int> cli
 
             const bool lit = p == active || p == hoverPitch;
             // ivoire légèrement différent d'une touche à l'autre, comme un vieux piano
-            const auto ivoryK = ivory.withMultipliedBrightness (0.93f + 0.07f * grain.nextFloat()).withRotatedHue (-0.005f * grain.nextFloat());
-            juce::ColourGradient grad (lit ? accent().darker (0.2f) : ivoryK.darker (0.18f), r.getX(), 0.0f,
-                                       lit ? accent().brighter (0.3f) : ivoryK, r.getX() + keysW * 0.85f, 0.0f, false);
+            juce::ignoreUnused (grain);
+            juce::ColourGradient grad (lit ? accent().darker (0.25f) : juce::Colour (0xffc9ccd1), r.getX(), 0.0f,
+                                       lit ? accent().brighter (0.3f) : juce::Colour (0xfffafbfc), r.getX() + keysW * 0.8f, 0.0f, false);
             g.setGradientFill (grad);
-            g.fillRect (r.reduced (0.0f, 0.5f));
+            g.fillRoundedRectangle (r.reduced (0.0f, 0.5f).withLeft (r.getX() - 4.0f), 3.0f);
 
-            g.setColour (juce::Colour (0xff6b6555));
+            g.setColour (juce::Colour (0xff7d838c));
             g.drawHorizontalLine ((int) r.getBottom(), r.getX(), r.getRight());
             g.setColour (juce::Colours::black.withAlpha (0.10f));
             g.fillRect (r.withTop (r.getBottom() - 3.0f));
 
             if (whitePitch[k] == 0)
             {
-                g.setColour (lit ? juce::Colours::black : juce::Colour (0xff57513f));
+                g.setColour (lit ? juce::Colours::black : juce::Colour (0xff6a717b));
                 g.setFont (font (9.5f, 600));
                 g.drawText (noteName (p), r.withTrimmedRight (6.0f), juce::Justification::centredRight);
             }
@@ -317,12 +317,12 @@ void SharedPianoRoll::paintKeyboard (juce::Graphics& g, juce::Rectangle<int> cli
 
         g.setColour (juce::Colours::black.withAlpha (0.45f));
         g.fillRect (r.translated (1.5f, 1.5f));
-        juce::ColourGradient grad (lit ? accent().darker (0.4f) : juce::Colour (0xff050504), r.getX(), 0.0f,
-                                   lit ? accent() : juce::Colour (0xff2b2924), r.getRight(), 0.0f, false);
+        juce::ColourGradient grad (lit ? accent().darker (0.4f) : juce::Colour (0xff060708), r.getX(), 0.0f,
+                                   lit ? accent() : juce::Colour (0xff353a42), r.getRight(), 0.0f, false);
         g.setGradientFill (grad);
-        g.fillRect (r);
-        g.setColour (juce::Colours::white.withAlpha (lit ? 0.3f : 0.10f));
-        g.fillRect (r.getRight() - 8.0f, r.getY() + 2.0f, 4.0f, r.getHeight() - 4.0f);
+        g.fillRoundedRectangle (r.withLeft (r.getX() - 3.0f), 2.5f);
+        g.setColour (juce::Colours::white.withAlpha (lit ? 0.35f : 0.16f));
+        g.fillRoundedRectangle (r.getRight() - 9.0f, r.getY() + 2.0f, 5.0f, r.getHeight() - 4.0f, 2.0f);
     }
 
     g.setColour (juce::Colours::black);
@@ -342,9 +342,9 @@ void SharedPianoRoll::paint (juce::Graphics& g)
     {
         const int y = pitchToY (p);
         if (y + rowH < clip.getY() || y > clip.getBottom()) continue;
-        g.setColour (isBlackKey (p) ? juce::Colour (0xd0070906) : juce::Colour (0xc00e1410));
+        g.setColour (isBlackKey (p) ? juce::Colour (0xe0131519) : juce::Colour (0xe01b1e23));
         g.fillRect (keysW, y, w - keysW, rowH);
-        g.setColour (p % 12 == 0 ? line : juce::Colour (0x60000000));
+        g.setColour (p % 12 == 0 ? juce::Colour (0xff3a414b) : juce::Colour (0x50000000));
         g.drawHorizontalLine (y + rowH - 1, (float) keysW, (float) w);
     }
 
@@ -356,7 +356,7 @@ void SharedPianoRoll::paint (juce::Graphics& g)
         if (x < clip.getX() - 2 || x > clip.getRight() + 2) continue;
         const bool bar = std::fmod (b, 4.0) < 1.0e-6;
         const bool beat = std::fmod (b, 1.0) < 1.0e-6;
-        g.setColour (bar ? juce::Colour (0xff35503d) : beat ? juce::Colour (0xff1c2a21) : juce::Colour (0xff121b16));
+        g.setColour (bar ? juce::Colour (0xff48505c) : beat ? juce::Colour (0xff2a2f37) : juce::Colour (0xff20242a));
         g.fillRect (x, clip.getY(), bar ? 2 : 1, clip.getHeight());
     }
     if (endX < w) { g.setColour (juce::Colour (0xc0000000)); g.fillRect ((int) endX + 2, clip.getY(), w - (int) endX, clip.getHeight()); }
@@ -384,13 +384,14 @@ void SharedPianoRoll::paint (juce::Graphics& g)
         auto c = colourForUser ? colourForUser (n.by) : text;
         if (sel) c = accent().brighter (0.35f);
 
-        juce::ColourGradient grad (c.brighter (0.08f), 0.0f, r.getY(), c.darker (0.25f), 0.0f, r.getBottom(), false);
+        const float rad = juce::jmin (4.0f, r.getHeight() * 0.35f);
+        juce::ColourGradient grad (c.brighter (0.25f), 0.0f, r.getY(), c.darker (0.3f), 0.0f, r.getBottom(), false);
         g.setGradientFill (grad);
-        g.fillRect (r);
-        g.setColour (c.darker (0.7f));
-        g.fillRect (r.withWidth (juce::jmin (3.0f, r.getWidth())));
-        g.setColour (sel ? juce::Colours::white : juce::Colours::black.withAlpha (0.7f));
-        g.drawRect (r, sel ? 1.5f : 1.0f);
+        g.fillRoundedRectangle (r, rad);
+        g.setColour (juce::Colours::white.withAlpha (0.35f));
+        g.fillRoundedRectangle (r.reduced (2.0f, 0.0f).withHeight (juce::jmax (1.0f, r.getHeight() * 0.3f)).translated (0.0f, 1.0f), rad * 0.6f);
+        g.setColour (sel ? juce::Colours::white : juce::Colours::black.withAlpha (0.75f));
+        g.drawRoundedRectangle (r, rad, sel ? 1.6f : 1.0f);
         if (r.getWidth() > 30.0f && rowH >= 11)
         {
             g.setColour (juce::Colours::black.withAlpha (0.65f));
@@ -434,7 +435,7 @@ void SharedPianoRoll::paint (juce::Graphics& g)
     if (drag == Drag::stretchAll)
     {
         g.setColour (accent().withAlpha (0.8f));
-        g.setFont (title (14.0f));
+        g.setFont (lcdFont (20.0f));
         g.drawText (u8 ("\xc3\x97") + juce::String (stretchFactor, 2), hover.x + 12, hover.y - 22, 90, 18,
                     juce::Justification::centredLeft);
     }
@@ -464,13 +465,13 @@ void SharedPianoRoll::paint (juce::Graphics& g)
         g.setColour (juce::Colours::black);
         g.strokePath (arrow, juce::PathStrokeType (1.0f));
 
-        auto f = title (13.0f);
+        auto f = caps (12.0f);
         const float tw = (float) juce::GlyphArrangement::getStringWidthInt (f, u.name) + 14.0f;
         juce::Rectangle<float> tag (x + 10.0f, y + 15.0f, tw, 17.0f);
         g.setColour (c);
-        g.fillRect (tag);
+        g.fillRoundedRectangle (tag, 8.5f);
         g.setColour (juce::Colours::black);
-        g.drawRect (tag, 1.0f);
+        g.drawRoundedRectangle (tag, 8.5f, 1.0f);
         g.setFont (f);
         g.drawText (u.name, tag, juce::Justification::centred);
     }

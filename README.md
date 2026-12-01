@@ -37,7 +37,7 @@ Bosser à plusieurs sur les mêmes pistes, chacun dans son FL Studio, en direct.
 
 **Pistes** (sous le rack) : toutes les pistes de la room, clique pour passer dessus, « + Nouvelle piste » pour en créer une.
 **MIDI partagés** : importe un .mid (ou glisse-le), toute la room le voit ; glisse-le dans le piano roll pour l'ajouter.
-**Interface** : couleur d'accent, image d'arrière-plan, intensité des craquelures, rack à gauche/droite, ordre des outils.
+**Interface** : couleur des voyants, image d'arrière-plan, grain d'usure, rack à gauche/droite, ordre des outils.
 
 ## Rooms
 

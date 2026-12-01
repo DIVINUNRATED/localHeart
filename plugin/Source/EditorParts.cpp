@@ -52,7 +52,7 @@ void RulerBar::paint (juce::Graphics& g)
     const int vx = roll.viewX();
     auto b = getLocalBounds();
 
-    juce::ColourGradient bgGrad (juce::Colour (0xff2a2e35), 0.0f, 0.0f, juce::Colour (0xff1e2126), 0.0f, (float) b.getHeight(), false);
+    juce::ColourGradient bgGrad (juce::Colour (0xff0c2716), 0.0f, 0.0f, juce::Colour (0xff071a0e), 0.0f, (float) b.getHeight(), false);
     g.setGradientFill (bgGrad);
     g.fillRect (b);
     g.setColour (juce::Colours::black);
@@ -89,7 +89,7 @@ void RulerBar::paint (juce::Graphics& g)
 
     // Coin : bouton boucle
     auto corner = juce::Rectangle<int> (0, 0, SharedPianoRoll::keysW, b.getHeight());
-    g.setColour (juce::Colour (0xff141619));
+    g.setColour (juce::Colour (0xff041009));
     g.fillRect (corner);
     led (g, { (float) corner.getX() + 12.0f, (float) corner.getCentreY() }, 4.0f, accent(), on);
     g.setColour (on ? text : dim);
@@ -331,59 +331,66 @@ void TracksPanel::resized()
 
 juce::Rectangle<int> TracksPanel::cellBounds (int i) const
 {
-    const int cw = getWidth() / cols;
-    return { (i % cols) * cw, (i / cols) * cellH, cw, cellH };
+    return { 2, 2 + i * 40, getWidth() - 4, 36 };
 }
 
 int TracksPanel::cellAt (juce::Point<int> pt) const
 {
     if (pt.y >= getHeight() - 40) return -1;
-    const int cw = juce::jmax (1, getWidth() / cols);
-    const int i = (pt.y / cellH) * cols + pt.x / cw;
+    const int i = (pt.y - 2) / 40;
     return juce::isPositiveAndBelow (i, names().size()) ? i : -1;
 }
 
 void TracksPanel::paint (juce::Graphics& g)
 {
+    // Liste façon Pip-Boy : la piste en cours en barre verte pleine, numéro à droite
     auto& s = proc.getSession();
     auto n = names();
-
     for (int i = 0; i < n.size(); ++i)
     {
-        auto cell = cellBounds (i);
-        if (cell.getBottom() > getHeight() - 40) break;
+        auto r = cellBounds (i);
+        if (r.getBottom() > getHeight() - 40) break;
         const bool current = n[i] == proc.getTrackId();
         auto* t = s.getTrack (n[i]);
-
-        // Pad rond, allumé si c'est la piste en cours
-        auto padArea = cell.withHeight (44).withSizeKeepingCentre (40, 40).translated (0, 2).toFloat();
-        roundPad (g, padArea, padColour (i), current, i == hoverRow, false);
-
-        g.setColour (current ? text : text.withAlpha (0.8f));
-        g.setFont (caps (12.0f));
-        g.drawFittedText (n[i], cell.withY (cell.getY() + 46).withHeight (14), juce::Justification::centred, 1, 0.7f);
-        g.setColour (dim);
-        g.setFont (font (9.5f));
+        if (current)
+        {
+            g.setColour (text.withAlpha (0.2f));
+            g.fillRect (r.expanded (2, 1));
+            g.setColour (text);
+            g.fillRect (r);
+        }
+        else if (i == hoverRow)
+        {
+            g.setColour (text.withAlpha (0.08f));
+            g.fillRect (r);
+            g.setColour (dim);
+            g.drawRect (r, 1);
+        }
+        const auto col = current ? ink : text;
+        g.setColour (col);
+        g.setFont (caps (17.0f));
+        g.drawText (n[i], r.withTrimmedLeft (10).withTrimmedRight (40).withHeight (r.getHeight() - 12), juce::Justification::centredLeft);
         const bool synth = t != nullptr && t->patch.isNotEmpty() && lh::mod::Patch::fromJson (t->patch).active;
         juce::String sub = t != nullptr && t->hasInstrument() ? t->firstInstrumentName() + (synth ? " + Synth" : "")
-                         : synth ? juce::String ("localHeart Synth")
-                         : u8 ("piano int\xc3\xa9gr\xc3\xa9");
-        g.drawFittedText (sub, cell.withY (cell.getY() + 60).withHeight (12), juce::Justification::centred, 1, 0.7f);
+                         : synth ? juce::String ("localHeart Synth") : u8 ("piano int\xc3\xa9gr\xc3\xa9");
+        g.setColour (col.withAlpha (current ? 0.75f : 0.6f));
+        g.setFont (font (10.5f));
+        g.drawText (sub, r.withTrimmedLeft (10).withTop (r.getBottom() - 15), juce::Justification::centredLeft);
+        g.setColour (col);
+        g.setFont (caps (17.0f));
+        g.drawText (juce::String (i + 1), r.withTrimmedRight (10), juce::Justification::centredRight);
 
-        // LED des participants présents sur la piste
-        int count = 0;
-        for (auto& [uid, u] : s.getUsers())
-            if (uid == s.getMyId() ? current : u.track == n[i]) ++count;
-        float dx = padArea.getRight() - 2.0f;
+        // qui est sur cette piste
+        int dx = r.getRight() - 34;
         for (auto& [uid, u] : s.getUsers())
         {
             if (! (uid == s.getMyId() ? current : u.track == n[i])) continue;
-            led (g, { dx, padArea.getY() + 3.0f }, 3.5f, colourForUser ? colourForUser (uid) : text, true);
-            dx -= 9.0f;
+            auto c = colourForUser ? colourForUser (uid) : text;
+            g.setColour (current ? ink : c);
+            g.fillRect (dx - 4, r.getCentreY() - 4, 7, 7);
+            dx -= 11;
         }
-        juce::ignoreUnused (count);
     }
-
     if (n.isEmpty())
     {
         g.setColour (dim);
@@ -719,7 +726,7 @@ void MacroKnob::paint (juce::Graphics& g)
     g.setColour (accent());
     g.strokePath (arc, juce::PathStrokeType (2.6f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
     auto cap = k.reduced (d * 0.24f);
-    juce::ColourGradient cg (juce::Colour (0xff4a515c), cap.getX(), cap.getY(), juce::Colour (0xff1d2025), cap.getX(), cap.getBottom(), false);
+    juce::ColourGradient cg (juce::Colour (0xff1d7a3c), cap.getX(), cap.getY(), juce::Colour (0xff06170c), cap.getX(), cap.getBottom(), false);
     g.setGradientFill (cg);
     g.fillEllipse (cap);
     g.setColour (text);

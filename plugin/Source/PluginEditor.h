@@ -17,7 +17,9 @@ public:
     ~LocalHeartEditor() override;
 
     void paint (juce::Graphics&) override;
+    void paintOverChildren (juce::Graphics&) override;
     void resized() override;
+    void mouseDown (const juce::MouseEvent&) override;
 
 private:
     void changeListenerCallback (juce::ChangeBroadcaster*) override;
@@ -77,6 +79,12 @@ private:
     juce::TextButton addInstBtn, addFxBtn, builtinBtn, builtinOpen { "Ouvrir" }, builtinRemove;
     juce::String rackLayoutSig;
     juce::Rectangle<int> noFxArea;
+    // Pip-Boy : onglets en haut, barre d'état en bas
+    juce::Rectangle<int> tabBarArea, statusBarArea;
+    std::array<juce::Rectangle<int>, 3> tabRects;   // PISTES, MIDI, SOUND DESIGN
+    juce::Image logoGreen;
+    void paintTabs (juce::Graphics&);
+    void paintStatusBar (juce::Graphics&);
     int sideTab = 0;
 
     SharedPianoRoll pianoRoll;

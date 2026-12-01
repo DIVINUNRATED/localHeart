@@ -123,7 +123,8 @@ LocalHeartEditor::LocalHeartEditor (LocalHeartProcessor& p)
     auto& s = proc.getSession();
 
     logo = juce::ImageCache::getFromMemory (BinaryData::logohand_png, BinaryData::logohand_pngSize);
-    if (logo.isValid()) { logo = logo.createCopy(); logo.desaturate(); }
+    if (logo.isValid()) { logo = logo.createCopy(); logo.desaturate(); logoGreen = phosphorize (logo, text); }
+    wingsBtn.setTint (text);
 
     auto setupCapsLabel = [this] (juce::Label& l, const juce::String& t)
     {
@@ -256,9 +257,8 @@ LocalHeartEditor::LocalHeartEditor (LocalHeartProcessor& p)
     zoomInBtn   = std::make_unique<IconButton> ("Zoom + (Ctrl + molette)", zoomIcon (true));
     zoomOutBtn  = std::make_unique<IconButton> ("Zoom -", zoomIcon (false));
     fitBtn      = std::make_unique<IconButton> ("Tout voir", fitIcon());
-    toolSelect->colour = ledBlue;  toolDraw->colour = ledGreen;  toolCut->colour = ledRed;
-    toolChop->colour = ledOrange;  toolStretch->colour = ledYellow;  loopBtn->colour = ledCyan;
-    zoomInBtn->colour = zoomOutBtn->colour = fitBtn->colour = juce::Colour (0xffd8dce2);
+    for (auto* b : { toolSelect.get(), toolDraw.get(), toolCut.get(), toolChop.get(), toolStretch.get(), loopBtn.get(), zoomInBtn.get(), zoomOutBtn.get(), fitBtn.get() })
+        b->colour = text;   // monochrome phosphore
     toolSelect->onClick  = [this] { setTool (SharedPianoRoll::Tool::select); };
     toolDraw->onClick    = [this] { setTool (SharedPianoRoll::Tool::draw); };
     toolCut->onClick     = [this] { setTool (SharedPianoRoll::Tool::cut); };
@@ -490,8 +490,8 @@ void LocalHeartEditor::applyUiSettings()
 void LocalHeartEditor::paint (juce::Graphics& g)
 {
     // Châssis
-    juce::ColourGradient chassis (juce::Colour (0xff1d2024), 0.0f, 0.0f, juce::Colour (0xff121417), 0.0f, (float) getHeight(), false);
-    g.setGradientFill (chassis);
+    juce::ColourGradient screenGlow (juce::Colour (0xff0b2614), getWidth() * 0.5f, getHeight() * 0.45f, bg, 0.0f, 0.0f, true);
+    g.setGradientFill (screenGlow);
     g.fillAll();
 
     if (background.isValid())
@@ -529,6 +529,8 @@ void LocalHeartEditor::paint (juce::Graphics& g)
     }
 
     paintUsers (g, usersArea);
+    paintTabs (g);
+    paintStatusBar (g);
 
     // Voyant de connexion
     {
@@ -560,49 +562,106 @@ void LocalHeartEditor::paint (juce::Graphics& g)
 
 void LocalHeartEditor::paintBrand (juce::Graphics& g, juce::Rectangle<int> area)
 {
-    // Plaque blanche : logo + nom
-    auto plateR = area.toFloat().reduced (0.0f, 16.0f);
-    juce::Path p;
-    p.addRoundedRectangle (plateR, 8.0f);
-    juce::DropShadow (juce::Colours::black.withAlpha (0.5f), 10, { 0, 3 }).drawForPath (g, p);
-    juce::ColourGradient cg (juce::Colour (0xfff4f5f6), 0.0f, plateR.getY(), juce::Colour (0xffd9dbde), 0.0f, plateR.getBottom(), false);
-    g.setGradientFill (cg);
-    g.fillPath (p);
-    g.setColour (juce::Colours::black.withAlpha (0.35f));
-    g.strokePath (p, juce::PathStrokeType (1.0f));
+    // Logo phosphore (la main) + nom, comme le titre « Fallout »
+    auto r = area.toFloat().reduced (0.0f, 10.0f);
+    if (logoGreen.isValid())
+        g.drawImage (logoGreen, r.removeFromTop (r.getHeight() * 0.56f).reduced (0.0f, 2.0f), juce::RectanglePlacement::centred);
+    auto f = title (30.0f, -0.01f);
+    g.setFont (f);
+    g.setColour (text.withAlpha (0.22f));
+    for (auto d : { juce::Point<float> (-1, 0), juce::Point<float> (1, 0), juce::Point<float> (0, -1), juce::Point<float> (0, 1) })
+        g.drawText ("localHeart", r.withHeight (30.0f).translated (d.x, d.y), juce::Justification::centred);
+    g.setColour (text);
+    g.drawText ("localHeart", r.withHeight (30.0f), juce::Justification::centred);
+    g.setColour (dim);
+    g.setFont (caps (11.0f));
+    g.drawText ("SESSION LIVE", r.withTrimmedTop (30.0f).withHeight (14.0f), juce::Justification::centred);
+}
 
-    // vis aux coins
-    for (auto c : { plateR.getTopLeft() + juce::Point<float> (9, 9), plateR.getTopRight() + juce::Point<float> (-9, 9),
-                    plateR.getBottomLeft() + juce::Point<float> (9, -9), plateR.getBottomRight() + juce::Point<float> (-9, -9) })
+void LocalHeartEditor::paintTabs (juce::Graphics& g)
+{
+    // Barre d'onglets : ligne horizontale, crochet autour de l'onglet actif (comme « STAT »)
+    auto b = tabBarArea.toFloat();
+    const float lineY = b.getBottom() - 6.0f;
+    const int active = soundPage.isVisible() ? 2 : sideTab;
+    static const char* names[] = { "PISTES", "MIDI", "SOUND DESIGN" };
+    juce::Path line;
+    const auto ar = tabRects[(size_t) active].toFloat();
+    line.startNewSubPath (b.getX() + 14.0f, lineY);
+    line.lineTo (ar.getX() - 6.0f, lineY);
+    line.lineTo (ar.getX() - 6.0f, ar.getY() + 6.0f);
+    line.lineTo (ar.getX() + 4.0f, ar.getY() + 6.0f);
+    line.startNewSubPath (ar.getRight() - 4.0f, ar.getY() + 6.0f);
+    line.lineTo (ar.getRight() + 6.0f, ar.getY() + 6.0f);
+    line.lineTo (ar.getRight() + 6.0f, lineY);
+    line.lineTo (b.getRight() - 14.0f, lineY);
+    line.startNewSubPath (b.getX() + 14.0f, lineY); line.lineTo (b.getX() + 14.0f, lineY + 6.0f);
+    line.startNewSubPath (b.getRight() - 14.0f, lineY); line.lineTo (b.getRight() - 14.0f, lineY + 6.0f);
+    glowStroke (g, line, text, 1.6f);
+    for (int i = 0; i < 3; ++i)
     {
-        juce::ColourGradient sg (juce::Colour (0xffb9bcc1), c.x - 2, c.y - 2, juce::Colour (0xff70747a), c.x + 2, c.y + 2, false);
-        g.setGradientFill (sg);
-        g.fillEllipse (c.x - 3.0f, c.y - 3.0f, 6.0f, 6.0f);
-        g.setColour (juce::Colour (0xff4a4e54));
-        g.drawLine (c.x - 2.0f, c.y + 2.0f, c.x + 2.0f, c.y - 2.0f, 1.0f);
+        g.setFont (title (22.0f, 0.04f));
+        g.setColour (i == active ? text : dim);
+        g.drawText (names[i], tabRects[(size_t) i], juce::Justification::centred);
     }
+}
 
-    const float d = 44.0f;
-    juce::Rectangle<float> badge (plateR.getCentreX() - d * 0.5f, plateR.getY() + 8.0f, d, d);
-    g.setColour (juce::Colours::white);
-    g.fillEllipse (badge);
-    if (logo.isValid())
+void LocalHeartEditor::paintStatusBar (juce::Graphics& g)
+{
+    // Barre d'état : [ BPM ] [ piste + position de lecture ] [ ROOM ]  (comme HP / barre / AP)
+    auto b = statusBarArea.reduced (14, 6);
+    auto left = b.removeFromLeft (150);
+    auto right = b.removeFromRight (230);
+    b = b.reduced (10, 0);
+    auto box = [&] (juce::Rectangle<int> r)
     {
-        juce::Graphics::ScopedSaveState ss (g);
-        juce::Path clipPath;
-        clipPath.addEllipse (badge);
-        g.reduceClipRegion (clipPath);
-        g.drawImage (logo, badge.reduced (2.0f), juce::RectanglePlacement::centred);
-    }
-    g.setColour (cardText);
-    g.drawEllipse (badge, 1.5f);
+        g.setColour (text.withAlpha (0.10f));
+        g.fillRect (r);
+        g.setColour (dim);
+        g.drawRect (r, 1);
+    };
+    auto& s = proc.getSession();
+    box (left);
+    g.setColour (text);
+    g.setFont (caps (15.0f));
+    const double bpm = s.getSharedBpm() > 0.0 ? s.getSharedBpm() : proc.getBpm();
+    g.drawText ("BPM  " + juce::String (bpm, std::abs (bpm - std::round (bpm)) < 1.0e-3 ? 0 : 1), left.reduced (10, 0), juce::Justification::centredLeft);
 
-    g.setColour (cardText);
-    g.setFont (title (19.0f, -0.01f));
-    g.drawText ("localHeart", plateR.withY (badge.getBottom() + 2.0f).withHeight (22.0f), juce::Justification::centred);
-    g.setColour (juce::Colour (0xff6b7079));
-    g.setFont (caps (9.5f));
-    g.drawText ("SESSION LIVE  //  LH-1", plateR.withY (badge.getBottom() + 22.0f).withHeight (12.0f), juce::Justification::centred);
+    box (b);
+    auto label = b.reduced (10, 0).removeFromLeft (juce::jmin (260, b.getWidth() / 3));
+    g.drawText (proc.getTrackId().toUpperCase() + (proc.isPlaying() ? "  >" : "  ||"), label, juce::Justification::centredLeft);
+    auto bar = b.reduced (10, 0).withTrimmedLeft (label.getWidth() + 10).reduced (0, 8);
+    g.setColour (faint);
+    g.drawRect (bar, 1);
+    const double L = proc.isRegionOn() ? proc.getRegionLength() : proc.getTrack().loopBeats;
+    const double pos = proc.isRegionOn() ? proc.getDisplayBeat() - proc.getRegionStart() : proc.getDisplayBeat();
+    const float frac = proc.isPlaying() && L > 0.0 ? (float) juce::jlimit (0.0, 1.0, pos / L) : 0.0f;
+    g.setColour (text);
+    g.fillRect (bar.reduced (2).withWidth ((int) ((bar.getWidth() - 4) * frac)));
+
+    box (right);
+    g.setColour (text);
+    const auto st = s.getStatus();
+    juce::String rt = st == lh::Session::Status::online ? "ROOM  " + lh::Session::formatCode (s.getRoom()) + "   " + juce::String ((int) s.getUsers().size()) + " CO."
+                    : st == lh::Session::Status::connecting ? juce::String ("CONNEXION...") : juce::String ("HORS LIGNE");
+    g.drawText (rt, right.reduced (10, 0), juce::Justification::centredRight);
+}
+
+void LocalHeartEditor::paintOverChildren (juce::Graphics& g)
+{
+    scanlines (g, getLocalBounds());   // bandes de l'écran par-dessus tout
+}
+
+void LocalHeartEditor::mouseDown (const juce::MouseEvent& e)
+{
+    for (int i = 0; i < 3; ++i)
+        if (tabRects[(size_t) i].contains (e.getPosition()))
+        {
+            if (i == 2) { soundPage.setVisible (true); soundPage.toFront (true); soundPage.open(); }
+            else setSideTab (i);
+            repaint (tabBarArea);
+            return;
+        }
 }
 
 void LocalHeartEditor::paintUsers (juce::Graphics& g, juce::Rectangle<int> area)
@@ -645,8 +704,21 @@ void LocalHeartEditor::resized()
 {
     auto r = getLocalBounds();
 
+    // --- Onglets (haut) et barre d'état (bas) ----------------------------------
+    tabBarArea = r.removeFromTop (46);
+    {
+        auto tb = tabBarArea.reduced (20, 6);
+        settingsBtn.setBounds (tb.removeFromRight (100).reduced (0, 2));
+        tb.removeFromRight (8);
+        customizeBtn.setBounds (tb.removeFromRight (110).reduced (0, 2));
+        int x = tb.getX() + 40;
+        const int widths[] = { 110, 80, 190 };
+        for (int i = 0; i < 3; ++i) { tabRects[(size_t) i] = { x, tabBarArea.getY() + 4, widths[i], tabBarArea.getHeight() - 12 }; x += widths[i] + 30; }
+    }
+    statusBarArea = r.removeFromBottom (44);
+
     // --- En-tête --------------------------------------------------------------
-    headerArea = r.removeFromTop (130);
+    headerArea = r.removeFromTop (118);
     auto head = headerArea.reduced (18, 0);
     brandArea = head.removeFromLeft (150);
     head.removeFromLeft (30);
@@ -664,10 +736,6 @@ void LocalHeartEditor::resized()
         return fr;
     };
 
-    settingsBtn.setBounds (fields.removeFromRight (96));
-    fields.removeFromRight (8);
-    customizeBtn.setBounds (fields.removeFromRight (104));
-    labels.removeFromRight (208);
 
     take (150, &nameLbl, &nameEdit, 16);
     if (! inRoom)
@@ -710,11 +778,8 @@ void LocalHeartEditor::resized()
     left.removeFromTop (2);
     scanLbl.setBounds (left.removeFromTop (18));
     left.removeFromTop (12);
-    auto tabs = left.removeFromTop (30);
-    tabTracks.setBounds (tabs.removeFromLeft (tabs.getWidth() / 2 - 3));
-    tabs.removeFromLeft (6);
-    tabMidi.setBounds (tabs);
-    left.removeFromTop (10);
+    tabTracks.setVisible (false);     // remplacés par les onglets du haut
+    tabMidi.setVisible (false);
     sideArea = left;
     tracksPanel.setBounds (sideArea);
     midiPanel.setBounds (sideArea);
@@ -892,7 +957,7 @@ void LocalHeartEditor::timerCallback()
     if (soundPage.isVisible()) return;   // la page sound design a son propre rafraîchissement
     if (needsRefresh) { needsRefresh = false; refresh(); }
     pianoRoll.animate();                 // seulement les zones qui bougent
-    if (proc.isPlaying()) ruler.repaint();
+    if (proc.isPlaying()) { ruler.repaint(); repaint (statusBarArea); }
     if (++ticks % 15 == 0) refresh();
 }
 

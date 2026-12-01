@@ -22,6 +22,23 @@ Bosser à plusieurs sur les mêmes pistes, chacun dans son FL Studio, en direct.
 
 ---
 
+## Raccourcis du piano roll
+
+| Action | Comment |
+|---|---|
+| Poser / déplacer / allonger | Crayon : clic, glisser, bord droit de la note |
+| Sélectionner | Outil Sélection (rectangle), Ctrl + glisser, Maj + clic, Ctrl/Cmd + A |
+| Copier / couper / coller / dupliquer | Ctrl/Cmd + C / X / V / D, ou clic droit dans le vide |
+| Effacer | Clic droit sur une note, double-clic, Suppr |
+| Déplacer la sélection | Flèches (Maj + haut/bas = une octave) |
+| Zoom | Ctrl/Cmd + molette (horizontal), Alt + molette (hauteur), pincement trackpad, boutons loupe |
+| Déplacer la vue | Molette, Maj + molette, Ctrl + clic droit glissé, clic molette glissé |
+| Boucle | Glisser dans la règle pour tracer la zone, bouton boucle ou « MOTIF / BOUCLE » pour activer, double-clic pour enlever |
+
+**Pistes** (sous le rack) : toutes les pistes de la room, clique pour passer dessus, « + Nouvelle piste » pour en créer une.
+**MIDI partagés** : importe un .mid (ou glisse-le), toute la room le voit ; glisse-le dans le piano roll pour l'ajouter.
+**Interface** : couleur d'accent, image d'arrière-plan, intensité des craquelures, rack à gauche/droite, ordre des outils.
+
 ## Rooms
 
 1. **Toi** : ouvre localHeart, mets ton pseudo, clique **Créer une room**. Un code s'affiche (ex. `K7M-2QX`), avec **Copier**.

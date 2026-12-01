@@ -1,0 +1,130 @@
+#pragma once
+#include "PianoRoll.h"
+
+//==============================================================================
+// Bouton avec icône dessinée (outils)
+class IconButton : public juce::Button
+{
+public:
+    IconButton (const juce::String& tip, juce::Path icon, bool filled = false);
+    void paintButton (juce::Graphics&, bool over, bool down) override;
+    juce::Path icon;
+    bool filled;
+};
+
+//==============================================================================
+// Règle : numéros de mesure, zone de boucle (glisser pour la tracer, double-clic pour l'enlever)
+class RulerBar : public juce::Component, public juce::SettableTooltipClient
+{
+public:
+    RulerBar (LocalHeartProcessor&, SharedPianoRoll&);
+    void paint (juce::Graphics&) override;
+    void mouseDown (const juce::MouseEvent&) override;
+    void mouseDrag (const juce::MouseEvent&) override;
+    void mouseUp (const juce::MouseEvent&) override;
+    void mouseDoubleClick (const juce::MouseEvent&) override;
+private:
+    double beatAt (int x) const;
+    LocalHeartProcessor& proc;
+    SharedPianoRoll& roll;
+    double dragA = 0.0, dragB = 0.0;
+    bool dragging = false;
+};
+
+//==============================================================================
+// Barre d'outils réorganisable (Personnaliser > Réorganiser : glisser les boutons)
+class ToolbarStrip : public juce::Component
+{
+public:
+    void setItems (std::map<juce::String, juce::Component*> items, const juce::StringArray& order);
+    void setEditMode (bool);
+    bool isEditMode() const { return editMode; }
+    std::function<void (const juce::StringArray&)> onOrderChanged;
+
+    void resized() override;
+    void paint (juce::Graphics&) override;
+    void paintOverChildren (juce::Graphics&) override;
+    void mouseDown (const juce::MouseEvent&) override;
+    void mouseDrag (const juce::MouseEvent&) override;
+    void mouseUp (const juce::MouseEvent&) override;
+
+private:
+    int widthOf (const juce::String& id) const;
+    int indexAt (int x) const;
+    std::map<juce::String, juce::Component*> items;
+    juce::StringArray order;
+    bool editMode = false;
+    int draggingIndex = -1;
+};
+
+//==============================================================================
+// Panneau « Pistes » : toutes les pistes de la room (comme un channel rack partagé)
+class TracksPanel : public juce::Component, private juce::ChangeListener
+{
+public:
+    explicit TracksPanel (LocalHeartProcessor&);
+    ~TracksPanel() override;
+    void paint (juce::Graphics&) override;
+    void resized() override;
+    void mouseDown (const juce::MouseEvent&) override;
+    void mouseMove (const juce::MouseEvent&) override;
+    void mouseExit (const juce::MouseEvent&) override;
+    std::function<juce::Colour (const juce::String&)> colourForUser;
+private:
+    void changeListenerCallback (juce::ChangeBroadcaster*) override;
+    juce::StringArray names() const;
+    LocalHeartProcessor& proc;
+    juce::TextButton addBtn;
+    int hoverRow = -1;
+    static constexpr int rowH = 40;
+};
+
+//==============================================================================
+// Panneau « MIDI » : bibliothèque partagée de la room (importer, glisser dans le piano roll)
+class MidiPanel : public juce::Component, public juce::FileDragAndDropTarget, private juce::ChangeListener
+{
+public:
+    MidiPanel (LocalHeartProcessor&, SharedPianoRoll&);
+    ~MidiPanel() override;
+    void paint (juce::Graphics&) override;
+    void resized() override;
+    void mouseDown (const juce::MouseEvent&) override;
+    void mouseDrag (const juce::MouseEvent&) override;
+    void mouseDoubleClick (const juce::MouseEvent&) override;
+    void mouseMove (const juce::MouseEvent&) override;
+    void mouseExit (const juce::MouseEvent&) override;
+    bool isInterestedInFileDrag (const juce::StringArray&) override;
+    void fileDragEnter (const juce::StringArray&, int, int) override { dropHover = true; repaint(); }
+    void fileDragExit (const juce::StringArray&) override             { dropHover = false; repaint(); }
+    void filesDropped (const juce::StringArray&, int, int) override;
+private:
+    void changeListenerCallback (juce::ChangeBroadcaster*) override;
+    int rowAt (int y) const;
+    juce::Rectangle<int> listArea() const;
+    LocalHeartProcessor& proc;
+    SharedPianoRoll& roll;
+    juce::TextButton importBtn;
+    std::unique_ptr<juce::FileChooser> chooser;
+    int hoverRow = -1;
+    bool dropHover = false, dragStarted = false;
+    static constexpr int rowH = 40;
+};
+
+//==============================================================================
+// Personnaliser l'interface (couleur, arrière-plan, craquelures, disposition, outils)
+class CustomizePanel : public juce::Component
+{
+public:
+    explicit CustomizePanel (std::function<void (bool)> setToolbarEdit, bool toolbarEditing);
+    void paint (juce::Graphics&) override;
+    void resized() override;
+    void mouseDown (const juce::MouseEvent&) override;
+private:
+    juce::SharedResourcePointer<UiSettings> ui;
+    juce::TextButton bgChoose { "Choisir une image" }, bgClear { "Aucune" }, rackSide, reorder, resetTools { "Remettre par defaut" };
+    juce::Slider bgOpacity, crackle;
+    std::unique_ptr<juce::FileChooser> chooser;
+    std::function<void (bool)> setToolbarEdit;
+    bool toolbarEditing;
+    juce::Rectangle<int> swatchArea;
+};

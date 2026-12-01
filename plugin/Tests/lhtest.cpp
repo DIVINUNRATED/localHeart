@@ -9,6 +9,7 @@
 #include <iostream>
 #include <thread>
 #include "../Source/PluginProcessor.h"
+#include "../Source/MidiImport.h"
 
 #if JUCE_MAC
  #include <CoreFoundation/CoreFoundation.h>
@@ -141,12 +142,29 @@ int main (int argc, char** argv)
     const double addAt = arg (args, "--at", "5").getDoubleValue();
     bool added = false;
 
+    // Option : importer un .mid dans la bibliothèque partagée de la room  (--import-midi fichier.mid)
+    const auto midiPath = arg (args, "--import-midi");
+    bool midiDone = midiPath.isEmpty();
+
     // Boucle de messages pendant N secondes
     const auto t0 = juce::Time::getMillisecondCounterHiRes();
     const auto end = t0 + seconds * 1000.0;
     while (juce::Time::getMillisecondCounterHiRes() < end)
     {
         pumpMessages();
+        if (! midiDone && juce::Time::getMillisecondCounterHiRes() - t0 > 2000.0)
+        {
+            midiDone = true;
+            lh::MidiItem item;
+            juce::String err;
+            auto* lhp = dynamic_cast<LocalHeartProcessor*> (proc.get());
+            if (lh::importMidiFile (juce::File (midiPath), item, err))
+            {
+                lhp->getSession().addMidi (item);
+                std::cout << "midi importé : " << item.name << " (" << item.notes.size() << " notes)" << std::endl;
+            }
+            else std::cout << "midi : " << err << std::endl;
+        }
         if (addPitch >= 0 && ! added && juce::Time::getMillisecondCounterHiRes() - t0 > addAt * 1000.0)
         {
             added = true;
@@ -183,6 +201,8 @@ int main (int argc, char** argv)
     if (outFile != juce::File())
         outFile.replaceWithData (mb.getData(), mb.getSize());
 
+    if (auto* lhp = dynamic_cast<LocalHeartProcessor*> (proc.get()))
+        std::cout << "bibliotheque_midi=" << lhp->getSession().getMidiLibrary().size() << std::endl;
     std::cout << "blocs=" << blocks.load() << " blocs_avec_son=" << loudBlocks.load()
               << " rms_max=" << maxRms.load() << std::endl;
 

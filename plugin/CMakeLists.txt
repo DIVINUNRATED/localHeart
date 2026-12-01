@@ -44,16 +44,17 @@ juce_add_binary_data(lh_assets
     HEADER_NAME BinaryData.h
     NAMESPACE BinaryData
     SOURCES
-        Resources/Inter-400.ttf
-        Resources/Inter-500.ttf
-        Resources/Inter-600.ttf
-        Resources/Inter-700.ttf
+        Resources/SpecialElite.ttf
+        Resources/PlexMono-400.ttf
+        Resources/PlexMono-600.ttf
         Resources/logo-hand.png)
 set_target_properties(lh_assets PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
 target_sources(localHeart PRIVATE
     Source/PluginProcessor.cpp
     Source/PluginEditor.cpp
+    Source/PianoRoll.cpp
+    Source/EditorParts.cpp
     Source/Session.cpp
     Source/PluginLibrary.cpp
     Source/LoopRenderer.cpp)

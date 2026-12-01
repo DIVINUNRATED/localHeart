@@ -187,6 +187,7 @@ void Session::disconnect()
     statusText = "Hors ligne";
     room.clear();
     sharedBpm = 0.0;
+    midiLibrary.clear();
     users.clear();
     myId.clear();
     sendChangeMessage();
@@ -237,6 +238,8 @@ juce::String Session::keyFor (const juce::var& op)
     if (type == "loop_len") return "l|" + track;
     if (type == "slot_set" || type == "slot_state") return "s|" + track + "|" + op.getProperty ("idx", 0).toString();
     if (type == "bpm") return "bpm";
+    if (type == "midi_add") return "m|" + op.getProperty ("midi", juce::var()).getProperty ("id", "").toString();
+    if (type == "midi_del") return "m|" + op.getProperty ("id", "").toString();
     if (type == "param") return "p|" + track + "|" + op.getProperty ("idx", 0).toString() + "|" + op.getProperty ("p", 0).toString();
     return {};
 }
@@ -299,9 +302,66 @@ void Session::setSharedBpm (double bpm)
     submit (juce::var (o));
 }
 
+MidiItem Session::midiFromVar (const juce::var& v)
+{
+    MidiItem m;
+    m.id = v.getProperty ("id", "").toString();
+    m.name = v.getProperty ("name", "MIDI").toString();
+    m.by = v.getProperty ("by", "").toString();
+    m.beats = (double) v.getProperty ("beats", 16.0);
+    if (auto* arr = v.getProperty ("notes", juce::var()).getArray())
+        for (auto& n : *arr)
+            if (auto* a = n.getArray(); a != nullptr && a->size() >= 4)
+            {
+                Note x;
+                x.pitch = juce::jlimit (0, 127, (int) (*a)[0]);
+                x.start = (double) (*a)[1];
+                x.len = juce::jmax (1.0 / 64.0, (double) (*a)[2]);
+                x.vel = juce::jlimit (1, 127, (int) (*a)[3]);
+                m.notes.push_back (x);
+            }
+    return m;
+}
+
+void Session::addMidi (const MidiItem& m)
+{
+    auto* o = new juce::DynamicObject();
+    o->setProperty ("id", m.id);
+    o->setProperty ("name", m.name);
+    o->setProperty ("by", myId);
+    o->setProperty ("beats", m.beats);
+    juce::Array<juce::var> notes;
+    for (auto& n : m.notes)
+        notes.add (juce::Array<juce::var> { n.pitch, n.start, n.len, n.vel });
+    o->setProperty ("notes", notes);
+    auto* op = new juce::DynamicObject();
+    op->setProperty ("type", "midi_add");
+    op->setProperty ("midi", juce::var (o));
+    submit (juce::var (op));
+}
+
+void Session::removeMidi (const juce::String& id)
+{
+    auto* op = new juce::DynamicObject();
+    op->setProperty ("type", "midi_del");
+    op->setProperty ("id", id);
+    submit (juce::var (op));
+}
+
 void Session::applyOp (const juce::var& op, bool local)
 {
     auto type = op.getProperty ("type", "").toString();
+    if (type == "midi_add" || type == "midi_del")
+    {
+        const auto id = type == "midi_add" ? op.getProperty ("midi", juce::var()).getProperty ("id", "").toString()
+                                           : op.getProperty ("id", "").toString();
+        midiLibrary.erase (std::remove_if (midiLibrary.begin(), midiLibrary.end(),
+                                           [&] (const MidiItem& m) { return m.id == id; }), midiLibrary.end());
+        if (type == "midi_add")
+            midiLibrary.push_back (midiFromVar (op.getProperty ("midi", juce::var())));
+        sendChangeMessage();
+        return;
+    }
     if (type == "bpm")
     {
         sharedBpm = (double) op.getProperty ("bpm", 0.0);
@@ -549,6 +609,10 @@ void Session::handleWelcome (const juce::var& msg)
         }
 
     sharedBpm = (double) msg.getProperty ("state", juce::var()).getProperty ("bpm", 0.0);
+    midiLibrary.clear();
+    if (auto* ml = msg.getProperty ("state", juce::var()).getProperty ("midi", juce::var()).getArray())
+        for (auto& v : *ml)
+            midiLibrary.push_back (midiFromVar (v));
 
     std::vector<Track> toPublish;
     for (auto& [id, t] : tracks)

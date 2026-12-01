@@ -1,0 +1,116 @@
+#pragma once
+#include <juce_gui_extra/juce_gui_extra.h>
+#include <set>
+#include "PluginProcessor.h"
+#include "Theme.h"
+
+//==============================================================================
+// Piano roll partagé : tout le monde écrit dans les mêmes notes, on voit la souris
+// des autres, on entend chaque note posée.
+//
+//  Souris : clic = poser / sélectionner, glisser = déplacer, bord droit = allonger,
+//           clic droit sur une note = effacer, clic droit dans le vide = menu,
+//           Ctrl + glisser (ou outil Sélection) = rectangle de sélection,
+//           Ctrl + clic droit glissé (ou clic molette) = déplacer la vue.
+//  Molette : défiler, Ctrl/Cmd + molette = zoom horizontal, Alt + molette = zoom vertical,
+//            Maj + molette = défiler horizontalement.
+//  Clavier : Ctrl/Cmd + A, C, X, V, D, Suppr, flèches (Maj = octave), Échap.
+class SharedPianoRoll : public juce::Component,
+                        public juce::DragAndDropTarget,
+                        public juce::FileDragAndDropTarget
+{
+public:
+    enum class Tool { select, draw, cut, chop, stretch };
+
+    explicit SharedPianoRoll (LocalHeartProcessor&);
+
+    // Géométrie / vue
+    static constexpr int keysW = 70;
+    int rowH = 14;
+    double zoomX = 1.0;          // 1 = la boucle tient dans la largeur visible
+    int fitWidth = 900;          // largeur visible (donnée par l'éditeur)
+    double pxPerBeat() const;
+    double beatToX (double b) const   { return keysW + b * pxPerBeat(); }
+    double xToBeat (double x) const   { return (x - keysW) / pxPerBeat(); }
+    int pitchToY (int p) const        { return (127 - p) * rowH; }
+    int yToPitch (int y) const        { return juce::jlimit (0, 127, 127 - y / rowH); }
+    int viewX() const;
+    void updateSize();
+    void zoomBy (double factor, double anchorX);
+    void zoomRows (int delta, double anchorY);
+    void fit();
+
+    // Actions
+    void selectAll();
+    void clearSelection()              { selection.clear(); repaint(); }
+    void copySelection();
+    void cutSelection();
+    void paste (double atBeat);
+    void pasteAtCursor();
+    void deleteSelection();
+    void duplicateSelection();
+    void moveSelection (double dBeats, int dPitch);
+    void scaleAll (double factor);
+    void insertMidi (const juce::String& midiId, double atBeat);
+    void importMidiFiles (const juce::StringArray& files, double atBeat, bool insert);
+
+    Tool tool = Tool::draw;
+    double gridBeats = 0.25;
+    std::function<juce::Colour (const juce::String& userId)> colourForUser;
+    std::function<void()> onViewChanged;
+
+    // Component
+    void paint (juce::Graphics&) override;
+    void mouseDown (const juce::MouseEvent&) override;
+    void mouseDrag (const juce::MouseEvent&) override;
+    void mouseUp (const juce::MouseEvent&) override;
+    void mouseMove (const juce::MouseEvent&) override;
+    void mouseExit (const juce::MouseEvent&) override;
+    void mouseDoubleClick (const juce::MouseEvent&) override;
+    void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
+    void mouseMagnify (const juce::MouseEvent&, float scale) override;
+    bool keyPressed (const juce::KeyPress&) override;
+
+    // Glisser-déposer : MIDI de la bibliothèque, ou fichier .mid depuis le Finder / l'Explorateur
+    bool isInterestedInDragSource (const SourceDetails&) override;
+    void itemDropped (const SourceDetails&) override;
+    bool isInterestedInFileDrag (const juce::StringArray&) override;
+    void filesDropped (const juce::StringArray&, int x, int y) override;
+
+private:
+    const lh::Note* noteAt (juce::Point<int>) const;
+    double snap (double b) const      { return std::floor (b / gridBeats + 1.0e-9) * gridBeats; }
+    double snapNear (double b) const  { return std::round (b / gridBeats) * gridBeats; }
+    bool inKeyboard (int x) const     { return x < viewX() + keysW; }
+    void sendPresence (const juce::MouseEvent*);
+    void paintKeyboard (juce::Graphics&, juce::Rectangle<int> clip);
+    void splitNote (const lh::Note&, double at);
+    void chopNote (const lh::Note&);
+    void showContextMenu (double beat);
+    juce::Viewport* viewport() const  { return findParentComponentOfClass<juce::Viewport>(); }
+
+    LocalHeartProcessor& proc;
+    std::set<juce::String> selection;
+    static std::vector<lh::Note>& clipboard();
+
+    enum class Drag { none, move, resize, stretchAll, keyboard, marquee, pan } drag = Drag::none;
+    lh::Note dragNote;
+    std::map<juce::String, lh::Note> dragOriginals;   // notes sélectionnées au début du glisser
+    double dragStartBeat = 0.0, dragOffset = 0.0, lastLen = 1.0;
+    int dragStartPitch = 0;
+    double lastDB = 0.0; int lastDP = 0;
+    double stretchFrom = 0.0, stretchFactor = 1.0;
+    juce::Rectangle<int> marquee;
+    juce::Point<int> panStartView, panStartMouse;
+    juce::Point<int> hover { -1, -1 };
+    int lastAuditionPitch = -1;
+};
+
+//==============================================================================
+// Viewport qui prévient quand la vue bouge (clavier fixe, règle)
+class RollViewport : public juce::Viewport
+{
+public:
+    std::function<void()> onMoved;
+    void visibleAreaChanged (const juce::Rectangle<int>&) override { if (onMoved) onMoved(); }
+};

@@ -200,9 +200,14 @@ void LocalHeartProcessor::playRemote (juce::AudioBuffer<float>& buffer, int n, b
     auto* outL = buffer.getWritePointer (0);
     auto* outR = buffer.getWritePointer (1);
 
+    const bool rOn = regionOn.load();
+    const double rs = regionStart.load(), rLen = regionLen.load();
     for (int i = 0; i < n; ++i)
     {
-        double beat = std::fmod (std::fmod (ppq + i * beatsPerSample, L) + L, L);
+        const double p = ppq + i * beatsPerSample;
+        double beat = rOn ? rs + std::fmod (std::fmod (p, rLen) + rLen, rLen)
+                          : std::fmod (std::fmod (p, L) + L, L);
+        if (beat >= L) beat = std::fmod (beat, L);
         double pos = beat / L * N;
         int i0 = juce::jlimit (0, N - 1, (int) pos);
         int i1 = (i0 + 1) % N;
@@ -213,14 +218,77 @@ void LocalHeartProcessor::playRemote (juce::AudioBuffer<float>& buffer, int n, b
 }
 
 //==============================================================================
+void LocalHeartProcessor::setRegion (double start, double len, bool on)
+{
+    const double L = getTrack().loopBeats;
+    start = juce::jlimit (0.0, juce::jmax (0.0, L - 0.25), start);
+    len = juce::jlimit (0.25, L - start, len);
+    regionStart = start;
+    regionLen = len;
+    regionOn = on;
+    rebuildNotes();
+    sendChangeMessage();
+}
+
+double LocalHeartProcessor::getDisplayBeat() const
+{
+    const double ppq = ppqNow.load();
+    if (regionOn.load())
+    {
+        const double rl = regionLen.load();
+        return regionStart.load() + std::fmod (std::fmod (ppq, rl) + rl, rl);
+    }
+    auto* snap = audioNotes.load();
+    const double L = snap != nullptr ? snap->loopBeats : 16.0;
+    return std::fmod (std::fmod (ppq, L) + L, L);
+}
+
+void LocalHeartProcessor::insertNotes (const std::vector<lh::Note>& notes, double offset, double sourceBeats)
+{
+    // Agrandit la boucle si le MIDI est plus long (jusqu'à 8 mesures)
+    auto& t = getTrack();
+    const double needed = std::ceil ((offset + sourceBeats) / 4.0 - 1.0e-6) * 4.0;
+    if (needed > t.loopBeats + 1.0e-6)
+    {
+        double newLen = 4.0;
+        while (newLen < needed && newLen < 32.0) newLen *= 2.0;
+        setLoopBeats (newLen);
+    }
+    const double L = getTrack().loopBeats;
+    for (auto n : notes)
+    {
+        n.start += offset;
+        if (n.start >= L - 1.0e-6) continue;
+        n.len = juce::jmin (n.len, L - n.start);
+        n.id = session->newId();
+        n.by = session->getMyId();
+        setNote (n);
+    }
+}
+
 void LocalHeartProcessor::rebuildNotes()
 {
     auto& t = getTrack();
     auto snap = std::make_shared<lh::NoteSnapshot>();
     snap->loopBeats = t.loopBeats;
     snap->notes.reserve (t.notes.size());
-    for (auto& [id, n] : t.notes)
-        snap->notes.push_back ({ n.pitch, n.start, n.len, n.vel });
+
+    const double L = t.loopBeats;
+    if (regionOn.load() && regionStart.load() + regionLen.load() > L + 1.0e-6)
+        regionOn = false;   // la boucle a raccourci
+
+    if (regionOn.load())
+    {
+        // Lecture limitée à la zone : notes recadrées et décalées au début
+        const double rs = regionStart.load(), re = rs + regionLen.load();
+        snap->loopBeats = regionLen.load();
+        for (auto& [id, n] : t.notes)
+            if (n.start >= rs - 1.0e-6 && n.start < re - 1.0e-6)
+                snap->notes.push_back ({ n.pitch, n.start - rs, juce::jmin (n.len, re - n.start), n.vel });
+    }
+    else
+        for (auto& [id, n] : t.notes)
+            snap->notes.push_back ({ n.pitch, n.start, n.len, n.vel });
 
     noteKeep.push_back (snap);
     audioNotes.store (snap.get());
@@ -430,6 +498,24 @@ void LocalHeartProcessor::setTrackId (const juce::String& newIdRaw)
             }
         session->publishTrack (current);
     }
+    updateAvailability (true);
+    sendChangeMessage();
+}
+
+void LocalHeartProcessor::openTrack (const juce::String& nameRaw)
+{
+    auto name = nameRaw.trim();
+    if (name.isEmpty() || name == trackId) return;
+    regionOn = false;
+    trackId = name;
+    if (session->getTrack (name) == nullptr)
+    {
+        lh::Track t;
+        t.id = name;
+        session->publishTrack (t);   // -> reset -> rebuildAll()
+    }
+    else
+        rebuildAll();
     updateAvailability (true);
     sendChangeMessage();
 }

@@ -42,7 +42,7 @@ function newCode() {
 }
 
 function createRoom(code) {
-  const r = { code, users: new Map(), tracks: {}, bpm: 0, avail: {}, needs: {}, saveTimer: null, closeTimer: null };
+  const r = { code, users: new Map(), tracks: {}, bpm: 0, midi: [], avail: {}, needs: {}, saveTimer: null, closeTimer: null };
   rooms.set(code, r);
   log(`[${code}] room créée`);
   return r;
@@ -92,6 +92,19 @@ function applyOp(room, op, fromId) {
     if (!(b >= 20 && b <= 999)) return null;
     room.bpm = b;
     scheduleSave(room);
+    return '';
+  }
+  if (op && op.type === 'midi_add') {     // bibliothèque MIDI partagée de la room
+    const m = op.midi;
+    if (!m || !m.id || !Array.isArray(m.notes) || m.notes.length > 20000) return null;
+    if (room.midi.length >= 200) return null;
+    room.midi = room.midi.filter(x => x.id !== m.id);
+    room.midi.push({ id: String(m.id), name: String(m.name || 'MIDI').slice(0, 80), by: fromId,
+                     beats: Number(m.beats) || 16, notes: m.notes });
+    return '';
+  }
+  if (op && op.type === 'midi_del') {
+    room.midi = room.midi.filter(x => x.id !== op.id);
     return '';
   }
   if (!op || typeof op.track !== 'string' || !op.track) return null;
@@ -217,7 +230,7 @@ wss.on('connection', (ws, req) => {
       const color = msg.color || COLORS.find(c => !usedColors.has(c)) || COLORS[nextUserId % COLORS.length];
       me = { id: 'u' + (nextUserId++), name: String(msg.name || 'Anonyme').slice(0, 32), color, focus: '', track: '', cursor: null, ws };
       room.users.set(me.id, me);
-      send(ws, { t: 'welcome', room: room.code, you: publicUser(me), users: [...room.users.values()].map(publicUser), state: { tracks: room.tracks, bpm: room.bpm } });
+      send(ws, { t: 'welcome', room: room.code, you: publicUser(me), users: [...room.users.values()].map(publicUser), state: { tracks: room.tracks, bpm: room.bpm, midi: room.midi } });
       broadcast(room, { t: 'user_join', user: publicUser(me) }, me.id);
       log(`[${room.code}] + ${me.name} (${me.id}) — ${room.users.size} connecté(s)`);
       return;

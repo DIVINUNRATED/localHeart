@@ -45,6 +45,14 @@ struct Track
     static Track fromVar (const juce::var&);
 };
 
+// Fichier MIDI partagé dans la room (déjà converti en notes, en temps)
+struct MidiItem
+{
+    juce::String id, name, by;
+    double beats = 16.0;
+    std::vector<Note> notes;   // id vides : on en crée à l'insertion
+};
+
 struct User
 {
     juce::String id, name, focus, track;
@@ -116,6 +124,11 @@ public:
     double getSharedBpm() const            { return sharedBpm; }
     void setSharedBpm (double bpm);
 
+    const std::map<juce::String, Track>& getTracks() const { return tracks; }
+    const std::vector<MidiItem>& getMidiLibrary() const    { return midiLibrary; }
+    void addMidi (const MidiItem&);
+    void removeMidi (const juce::String& id);
+
     Track* getTrack (const juce::String& id);
     Track& ensureTrack (const juce::String& id);
 
@@ -171,6 +184,8 @@ private:
     std::map<juce::String, int> pending; // clé -> dernier seq local non confirmé
     int seq = 0;
     double sharedBpm = 0.0;
+    std::vector<MidiItem> midiLibrary;
+    static MidiItem midiFromVar (const juce::var&);
 
     struct Incoming { bool binary; juce::String text; juce::MemoryBlock data; };
     std::mutex inLock;

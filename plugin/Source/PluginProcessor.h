@@ -55,9 +55,22 @@ public:
     lh::Track& getTrack()              { return session->ensureTrack (trackId); }
 
     void setTrackId (const juce::String& newId);
+    /** Passe sur une piste : existante (on la rejoint) ou nouvelle (vide). */
+    void openTrack (const juce::String& name);
     void setNote (const lh::Note&);
     void deleteNote (const juce::String& noteId);
     void setLoopBeats (double beats);
+
+    /** Zone de boucle locale (sélection dans la règle). Chacun a la sienne : ça ne gêne pas l'autre. */
+    void setRegion (double startBeat, double lengthBeats, bool enabled);
+    bool isRegionOn() const        { return regionOn.load(); }
+    double getRegionStart() const  { return regionStart.load(); }
+    double getRegionLength() const { return regionLen.load(); }
+    /** Position de lecture affichée (en temps dans le motif), selon la boucle. */
+    double getDisplayBeat() const;
+
+    /** Ajoute des notes (ex. un MIDI de la bibliothèque) à partir de 'offsetBeats'. */
+    void insertNotes (const std::vector<lh::Note>&, double offsetBeats, double sourceBeats);
 
     /** Fait entendre une note tout de suite (quand on la pose ou qu'on clique sur le clavier). */
     void auditionNote (int pitch, int velocity = 100);
@@ -123,6 +136,8 @@ private:
     std::atomic<RemoteLoop*> remoteLoop { nullptr };
     std::vector<std::shared_ptr<RemoteLoop>> remoteKeep;
     std::atomic<bool> useRemote { false }, needAvailRefresh { false };
+    std::atomic<bool> regionOn { false };
+    std::atomic<double> regionStart { 0.0 }, regionLen { 4.0 };
     double requestedBpm = 0.0;
     juce::String rendererName, renderStatus;
 

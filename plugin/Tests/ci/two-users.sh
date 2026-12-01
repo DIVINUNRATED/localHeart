@@ -7,7 +7,7 @@ LHT="$1"; SERVER_DIR="$2"
 OUT="$(mktemp -d)"; HERE="$(cd "$(dirname "$0")" && pwd)"
 PORT=8799
 
-(cd "$SERVER_DIR" && node server.js $PORT > "$OUT/server.log" 2>&1) &
+node "$SERVER_DIR/server.js" $PORT > "$OUT/server.log" 2>&1 &
 SERVER_PID=$!
 sleep 2
 

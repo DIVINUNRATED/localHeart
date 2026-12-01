@@ -79,6 +79,7 @@ private:
     juce::TextButton addBtn;
     int hoverRow = -1;
     int cellAt (juce::Point<int>) const;
+    juce::String lastSig;
     juce::Rectangle<int> cellBounds (int i) const;
     static constexpr int rowH = 40, cols = 3, cellH = 86;
 };
@@ -111,6 +112,7 @@ private:
     std::unique_ptr<juce::FileChooser> chooser;
     int hoverRow = -1;
     bool dropHover = false, dragStarted = false;
+    juce::String lastSig;
     static constexpr int rowH = 40;
 };
 

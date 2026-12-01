@@ -116,7 +116,7 @@ namespace
 
 //==============================================================================
 LocalHeartEditor::LocalHeartEditor (LocalHeartProcessor& p)
-    : AudioProcessorEditor (p), proc (p), pianoRoll (p), ruler (p, pianoRoll),
+    : AudioProcessorEditor (p), proc (p), pianoRoll (p), ruler (p, pianoRoll), lane (p, pianoRoll),
       tracksPanel (p), midiPanel (p, pianoRoll), soundPage (p)
 {
     setLookAndFeel (&laf);
@@ -346,13 +346,14 @@ LocalHeartEditor::LocalHeartEditor (LocalHeartProcessor& p)
 
     // --- Piano roll --------------------------------------------------------------
     pianoRoll.colourForUser = [this] (const juce::String& id) { return colourForUser (id); };
-    pianoRoll.onViewChanged = [this] { ruler.repaint(); };
+    pianoRoll.onViewChanged = [this] { ruler.repaint(); lane.repaint(); };
     viewport.setViewedComponent (&pianoRoll, false);
     viewport.setScrollBarsShown (true, true);
     viewport.setScrollBarThickness (9);
-    viewport.onMoved = [this] { ruler.repaint(); pianoRoll.repaint(); };
+    viewport.onMoved = [this] { ruler.repaint(); pianoRoll.repaint(); lane.repaint(); };
     addAndMakeVisible (viewport);
     addAndMakeVisible (ruler);
+    addAndMakeVisible (lane);
 
     // Ailes : ouvrent la page Sound Design
     wingsBtn.onClick = [this]
@@ -464,9 +465,9 @@ void LocalHeartEditor::paint (juce::Graphics& g)
         juce::Graphics cg (chrome);
         module (cg, headerArea.reduced (8, 8).toFloat(), 12.0f);
         module (cg, rackArea.reduced (8, 0).withTrimmedBottom (8).toFloat(), 12.0f);
-        auto screen = trackBarArea.getUnion (viewport.getBounds()).getUnion (ruler.getBounds());
+        auto screen = trackBarArea.getUnion (viewport.getBounds()).getUnion (ruler.getBounds()).getUnion (lane.getBounds());
         module (cg, screen.expanded (8, 0).withTrimmedBottom (-8).toFloat(), 12.0f);
-        recess (cg, ruler.getBounds().getUnion (viewport.getBounds()).expanded (3).toFloat(), 6.0f, juce::Colour (0xff0b0c0e));
+        recess (cg, ruler.getBounds().getUnion (viewport.getBounds()).getUnion (lane.getBounds()).expanded (3).toFloat(), 6.0f, juce::Colour (0xff0b0c0e));
         paintBrand (cg, brandArea);
     }
     g.drawImageAt (chrome, 0, 0);
@@ -722,10 +723,12 @@ void LocalHeartEditor::resized()
 
     // --- Règle + piano roll ---------------------------------------------------
     auto ruleRow = r.removeFromTop (26);
+    auto laneRow = r.removeFromBottom (juce::jlimit (90, 140, r.getHeight() / 5));
     viewport.setBounds (r);
     pianoRoll.fitWidth = r.getWidth() - viewport.getScrollBarThickness();
     pianoRoll.updateSize();
     ruler.setBounds (ruleRow.withWidth (pianoRoll.fitWidth));
+    lane.setBounds (laneRow.withWidth (pianoRoll.fitWidth).withTrimmedTop (2));
 }
 
 void LocalHeartEditor::refresh()
@@ -816,9 +819,29 @@ void LocalHeartEditor::refresh()
                      juce::dontSendNotification);
 
     pianoRoll.updateSize();
-    pianoRoll.repaint();
-    ruler.repaint();
-    repaint();
+
+    // Fluidité : on ne redessine que ce qui a changé
+    const auto sig = computeNotesSignature();
+    if (sig != notesSignature)
+    {
+        notesSignature = sig;
+        if (! pianoRoll.isDragging()) pianoRoll.repaint();   // pendant un glisser, le piano roll se redessine lui-même par zones
+        lane.repaint();
+        ruler.repaint();
+    }
+    repaint (headerArea);
+    repaint (rackArea.withHeight (sideArea.getY() - rackArea.getY()));
+}
+
+juce::String LocalHeartEditor::computeNotesSignature()
+{
+    auto& t = proc.getTrack();
+    juce::int64 h = (juce::int64) t.notes.size() * 1000003 + (juce::int64) (t.loopBeats * 97.0) + (juce::int64) (t.chVol * 1000.0f)
+                  + (juce::int64) (t.chPan * 3000.0f) + (juce::int64) (t.chPitch * 7.0f);
+    for (auto& [id, n] : t.notes)
+        h = h * 31 + n.pitch * 131 + (juce::int64) (n.start * 4096.0) + (juce::int64) (n.len * 65536.0) + n.vel * 7
+              + (juce::int64) (n.pan * 977.0f) + (juce::int64) (n.rel * 541.0f) + (juce::int64) n.fine + n.rep * 13 + id.hashCode();
+    return proc.getTrackId() + ":" + juce::String (h) + (proc.isRegionOn() ? "R" : "") + juce::String (proc.getRegionStart());
 }
 
 void LocalHeartEditor::changeListenerCallback (juce::ChangeBroadcaster* b)

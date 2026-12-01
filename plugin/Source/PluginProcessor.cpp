@@ -169,6 +169,7 @@ void LocalHeartProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::
     if (useRemote.load())
     {
         playRemote (buffer, n, playing, ppq, bpm);
+        applyChannelMix (buffer, n);
         return;
     }
 
@@ -207,6 +208,21 @@ void LocalHeartProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::
 
     buffer.copyFrom (0, 0, work, 0, 0, n);
     buffer.copyFrom (1, 0, work, 1, 0, n);
+    applyChannelMix (buffer, n);
+}
+
+void LocalHeartProcessor::applyChannelMix (juce::AudioBuffer<float>& buffer, int n)
+{
+    // Volume et pan de la piste, lissés pour éviter les clics
+    const float vol = chVolA.load(), pan = chPanA.load();
+    const float tl = vol * std::cos ((pan + 1.0f) * juce::MathConstants<float>::pi * 0.25f) * 1.414f;
+    const float tr = vol * std::sin ((pan + 1.0f) * juce::MathConstants<float>::pi * 0.25f) * 1.414f;
+    if (std::abs (tl - mixL) < 1.0e-5f && std::abs (tr - mixR) < 1.0e-5f && std::abs (tl - 1.0f) < 1.0e-5f && std::abs (tr - 1.0f) < 1.0e-5f)
+        return;
+    buffer.applyGainRamp (0, 0, n, mixL, tl);
+    buffer.applyGainRamp (1, 0, n, mixR, tr);
+    mixL = tl;
+    mixR = tr;
 }
 
 void LocalHeartProcessor::playRemote (juce::AudioBuffer<float>& buffer, int n, bool playing, double ppq, double bpm)
@@ -289,8 +305,23 @@ void LocalHeartProcessor::insertNotes (const std::vector<lh::Note>& notes, doubl
     }
 }
 
+// Ajoute une note au séquenceur : transposition de la piste et répétitions (« note repeat »)
+static void addSeqNote (lh::NoteSnapshot& snap, const lh::Note& n, double start, double len, float transpose)
+{
+    const int pitch = juce::jlimit (0, 127, n.pitch + (int) std::round (transpose));
+    const int count = n.rep + 1;
+    const double step = len / count;
+    for (int i = 0; i < count; ++i)
+        snap.notes.push_back ({ pitch, start + i * step, count > 1 ? step * 0.85 : len, n.vel, n.pan, n.rel, n.fine });
+}
+
 void LocalHeartProcessor::rebuildNotes()
 {
+    {
+        auto& tr = getTrack();
+        chVolA = tr.chVol;
+        chPanA = tr.chPan;
+    }
     auto& t = getTrack();
     auto snap = std::make_shared<lh::NoteSnapshot>();
     snap->loopBeats = t.loopBeats;
@@ -307,11 +338,11 @@ void LocalHeartProcessor::rebuildNotes()
         snap->loopBeats = regionLen.load();
         for (auto& [id, n] : t.notes)
             if (n.start >= rs - 1.0e-6 && n.start < re - 1.0e-6)
-                snap->notes.push_back ({ n.pitch, n.start - rs, juce::jmin (n.len, re - n.start), n.vel });
+                addSeqNote (*snap, n, n.start - rs, juce::jmin (n.len, re - n.start), t.chPitch);
     }
     else
         for (auto& [id, n] : t.notes)
-            snap->notes.push_back ({ n.pitch, n.start, n.len, n.vel });
+            addSeqNote (*snap, n, n.start, n.len, t.chPitch);
 
     noteKeep.push_back (snap);
     audioNotes.store (snap.get());
@@ -532,6 +563,10 @@ void LocalHeartProcessor::trackChanged (const lh::Change& c)
                 applyPatchToEngine();
             break;
 
+        case lh::ChangeKind::channel:
+            rebuildNotes();   // transposition + volume / pan
+            break;
+
         case lh::ChangeKind::reset:
             rebuildAll();
             return;
@@ -589,6 +624,17 @@ void LocalHeartProcessor::openTrack (const juce::String& nameRaw)
         rebuildAll();
     updateAvailability (true);
     sendChangeMessage();
+}
+
+void LocalHeartProcessor::setChannel (float vol, float pan, float pitch)
+{
+    auto* o = new juce::DynamicObject();
+    o->setProperty ("type", "chan_set");
+    o->setProperty ("track", trackId);
+    o->setProperty ("vol", vol);
+    o->setProperty ("pan", pan);
+    o->setProperty ("pitch", pitch);
+    session->submit (juce::var (o));
 }
 
 void LocalHeartProcessor::setNote (const lh::Note& n)

@@ -295,7 +295,21 @@ TracksPanel::~TracksPanel()
     proc.removeChangeListener (this);
 }
 
-void TracksPanel::changeListenerCallback (juce::ChangeBroadcaster*) { repaint(); }
+void TracksPanel::changeListenerCallback (juce::ChangeBroadcaster*)
+{
+    // Ne redessine que si la liste des pistes, leur instrument ou qui est dessus a changé
+    auto& s = proc.getSession();
+    juce::String sig = proc.getTrackId();
+    for (auto& n : names())
+    {
+        auto* t = s.getTrack (n);
+        sig << "|" << n << (t != nullptr && t->slots[0].used ? t->slots[0].pluginName() : juce::String());
+    }
+    for (auto& [id, u] : s.getUsers()) sig << "#" << id << u.track;
+    if (sig == lastSig) return;
+    lastSig = sig;
+    repaint();
+}
 
 juce::StringArray TracksPanel::names() const
 {
@@ -415,7 +429,14 @@ MidiPanel::MidiPanel (LocalHeartProcessor& p, SharedPianoRoll& r) : proc (p), ro
 
 MidiPanel::~MidiPanel() { proc.getSession().removeChangeListener (this); }
 
-void MidiPanel::changeListenerCallback (juce::ChangeBroadcaster*) { repaint(); }
+void MidiPanel::changeListenerCallback (juce::ChangeBroadcaster*)
+{
+    juce::String sig;
+    for (auto& m : proc.getSession().getMidiLibrary()) sig << m.id << ";";
+    if (sig == lastSig) return;
+    lastSig = sig;
+    repaint();
+}
 
 void MidiPanel::resized() { importBtn.setBounds (getLocalBounds().removeFromTop (32)); }
 

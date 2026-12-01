@@ -119,6 +119,9 @@ function applyOp(room, op, fromId) {
     case 'note_del':
       delete tr.notes[op.id];
       break;
+    case 'chan_set':
+      tr.chan = { vol: Number(op.vol) || 0, pan: Number(op.pan) || 0, pitch: Number(op.pitch) || 0 };
+      break;
     case 'patch_set':
       if (typeof op.patch !== 'string' || op.patch.length > 400000) return null;
       tr.patch = op.patch;

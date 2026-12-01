@@ -17,6 +17,10 @@ struct Note
     int pitch = 60;
     double start = 0.0, len = 1.0;
     int vel = 100;
+    float pan = 0.0f;       // -1 (gauche) .. 1 (droite)
+    float rel = 0.5f;       // vélocité de relâchement 0..1
+    float fine = 0.0f;      // pitch fin en cents (-100..100)
+    int rep = 0;            // répétitions (0 = note simple, 1..8 = jouée 2..9 fois)
     juce::String by;
 
     juce::var toVar() const;
@@ -41,6 +45,7 @@ struct Track
     std::map<juce::String, Note> notes;
     std::array<Slot, kNumSlots> slots;
     juce::String patch;            // patch du rack modulaire (JSON), vide = pas de patch
+    float chVol = 1.0f, chPan = 0.0f, chPitch = 0.0f;   // contrôles de la piste (volume, pan, transposition)
 
     juce::var toVar() const;
     static Track fromVar (const juce::var&);
@@ -62,7 +67,7 @@ struct User
     double cursorBeat = 0.0, cursorPitch = 0.0;
 };
 
-enum class ChangeKind { notes, loopLen, slot, slotState, param, patch, reset };
+enum class ChangeKind { notes, loopLen, slot, slotState, param, patch, channel, reset };
 
 struct Change
 {

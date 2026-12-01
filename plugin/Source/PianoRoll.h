@@ -56,6 +56,10 @@ public:
     void insertMidi (const juce::String& midiId, double atBeat);
     void importMidiFiles (const juce::StringArray& files, double atBeat, bool insert);
 
+    bool isSelected (const juce::String& id) const { return selection.count (id) > 0; }
+    bool hasSelection() const                      { return ! selection.empty(); }
+    bool isDragging() const                        { return drag != Drag::none; }
+
     Tool tool = Tool::draw;
     double gridBeats = 0.25;
     std::function<juce::Colour (const juce::String& userId)> colourForUser;
@@ -95,7 +99,9 @@ private:
     std::set<juce::String> selection;
     static std::vector<lh::Note>& clipboard();
 
-    enum class Drag { none, move, resize, stretchAll, keyboard, marquee, pan } drag = Drag::none;
+    enum class Drag { none, move, resize, stretchAll, keyboard, marquee, pan, erase } drag = Drag::none;
+    bool erasedSomething = false;
+    void repaintNote (const lh::Note&);
     lh::Note dragNote;
     std::map<juce::String, lh::Note> dragOriginals;   // notes sélectionnées au début du glisser
     double dragStartBeat = 0.0, dragOffset = 0.0, lastLen = 1.0;
@@ -108,6 +114,45 @@ private:
     int lastAuditionPitch = -1;
     int lastPlayX = -1000, lastKeyLit = -2, lastHoverKey = -1;
     std::map<juce::String, juce::Rectangle<int>> lastCursorRects;
+};
+
+//==============================================================================
+// Piste de contrôle sous le piano roll (comme le « Control » de FL) :
+// propriétés des notes (vélocité, pan, release, pitch fin, répétition)
+// et contrôles de la piste (pan, volume, pitch).
+class EventLane : public juce::Component
+{
+public:
+    enum class Prop { vel, pan, rel, fine, rep, chPan, chVol, chPitch };
+
+    EventLane (LocalHeartProcessor&, SharedPianoRoll&);
+    void paint (juce::Graphics&) override;
+    void mouseDown (const juce::MouseEvent&) override;
+    void mouseDrag (const juce::MouseEvent&) override;
+    void mouseUp (const juce::MouseEvent&) override;
+    void mouseMove (const juce::MouseEvent&) override;
+    void mouseDoubleClick (const juce::MouseEvent&) override;
+
+    Prop prop = Prop::vel;
+
+private:
+    void showMenu();
+    void applyAt (int x, int y, int lastX);
+    bool isChannel() const   { return prop == Prop::chPan || prop == Prop::chVol || prop == Prop::chPitch; }
+    bool centered() const    { return prop == Prop::pan || prop == Prop::fine || prop == Prop::chPan || prop == Prop::chPitch; }
+    float noteNorm (const lh::Note&) const;
+    void setNoteNorm (lh::Note&, float) const;
+    float channelNorm() const;
+    juce::String valueText (float norm) const;
+    juce::String propName() const;
+    juce::Rectangle<int> plotArea() const;
+    float yToNorm (int y) const;
+    int normToY (float n) const;
+
+    LocalHeartProcessor& proc;
+    SharedPianoRoll& roll;
+    int lastX = 0;
+    juce::Point<int> hover { -1, -1 };
 };
 
 //==============================================================================

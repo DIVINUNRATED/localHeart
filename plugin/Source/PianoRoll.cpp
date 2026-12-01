@@ -208,6 +208,8 @@ void SharedPianoRoll::pasteAtCursor()
 
 void SharedPianoRoll::duplicateSelection()
 {
+    // Comme Ctrl+B dans FL : rien de sélectionné = tout le motif ; on colle juste à la suite
+    if (selection.empty()) selectAll();
     auto& notes = proc.getTrack().notes;
     double s = 1.0e9, e = 0.0;
     for (auto& id : selection)
@@ -217,10 +219,21 @@ void SharedPianoRoll::duplicateSelection()
             e = juce::jmax (e, it->second.start + it->second.len);
         }
     if (e <= s) return;
+    const double unit = (e - s) >= 4.0 - 1.0e-6 ? 4.0 : 1.0;     // une mesure, sinon un temps
+    const double startAligned = std::floor (s / unit + 1.0e-6) * unit;
+    const double len = std::ceil ((e - startAligned) / unit - 1.0e-6) * unit;
+
+    // La boucle s'agrandit si la copie dépasse (jusqu'à 8 mesures)
+    const double needed = startAligned + 2.0 * len;
+    double L = proc.getTrack().loopBeats;
+    if (needed > L + 1.0e-6 && L < 32.0)
+    {
+        while (L < needed && L < 32.0) L *= 2.0;
+        proc.setLoopBeats (L);
+        updateSize();
+    }
     copySelection();
-    // Collé juste après, aligné sur la mesure si la sélection en fait une
-    const double len = std::ceil ((e - s) / gridBeats - 1.0e-6) * gridBeats;
-    paste (s + len);
+    paste (startAligned + len + (s - startAligned));
 }
 
 void SharedPianoRoll::moveSelection (double dB, int dP)
@@ -432,6 +445,12 @@ void SharedPianoRoll::paint (juce::Graphics& g)
         g.fillRoundedRectangle (r.reduced (2.0f, 0.0f).withHeight (juce::jmax (1.0f, r.getHeight() * 0.3f)).translated (0.0f, 1.0f), rad * 0.6f);
         g.setColour (sel ? juce::Colours::white : juce::Colours::black.withAlpha (0.75f));
         g.drawRoundedRectangle (r, rad, sel ? 1.6f : 1.0f);
+        if (n.rep > 0)   // note répétée : on montre les coupures
+        {
+            g.setColour (juce::Colours::black.withAlpha (0.55f));
+            for (int k = 1; k <= n.rep; ++k)
+                g.fillRect (r.getX() + r.getWidth() * k / (n.rep + 1.0f) - 1.0f, r.getY() + 2.0f, 2.0f, r.getHeight() - 4.0f);
+        }
         if (r.getWidth() > 30.0f && rowH >= 11)
         {
             g.setColour (juce::Colours::black.withAlpha (0.65f));
@@ -655,8 +674,10 @@ void SharedPianoRoll::mouseDown (const juce::MouseEvent& e)
 
     if (e.mods.isPopupMenu())
     {
-        if (hasNote) { proc.deleteNote (n.id); selection.erase (n.id); repaint(); }
-        else showContextMenu (juce::jmax (0.0, snap (b)));
+        // Clic droit maintenu : efface toutes les notes survolées (comme FL)
+        drag = Drag::erase;
+        erasedSomething = false;
+        if (hasNote) { repaintNote (n); proc.deleteNote (n.id); selection.erase (n.id); erasedSomething = true; }
         return;
     }
 
@@ -758,6 +779,18 @@ void SharedPianoRoll::mouseDrag (const juce::MouseEvent& e)
         if (p != lastAuditionPitch) { lastAuditionPitch = p; proc.auditionNote (p); }
         return;
     }
+    if (drag == Drag::erase)
+    {
+        if (auto* hit = noteAt (e.getPosition()))
+        {
+            const auto victim = *hit;
+            repaintNote (victim);
+            proc.deleteNote (victim.id);
+            selection.erase (victim.id);
+            erasedSomething = true;
+        }
+        return;
+    }
     if (drag == Drag::marquee)
     {
         marquee = juce::Rectangle<int> (e.getMouseDownPosition(), e.getPosition());
@@ -788,7 +821,7 @@ void SharedPianoRoll::mouseDrag (const juce::MouseEvent& e)
     {
         auto n = dragNote;
         n.len = juce::jlimit (gridBeats, L - n.start, snap (b - n.start + gridBeats * 0.5));
-        if (n.len != dragNote.len) { dragNote = n; proc.setNote (n); repaint(); }
+        if (n.len != dragNote.len) { repaintNote (dragNote); dragNote = n; proc.setNote (n); repaintNote (n); }
         return;
     }
 
@@ -802,20 +835,36 @@ void SharedPianoRoll::mouseDrag (const juce::MouseEvent& e)
     for (auto& [id, n] : dragOriginals) { minStart = juce::jmin (minStart, n.start); maxEnd = juce::jmax (maxEnd, n.start); }
     const double clampedDB = juce::jlimit (-minStart, L - gridBeats - maxEnd, dB);
 
+    auto& live = proc.getTrack().notes;
     for (auto& [id, orig] : dragOriginals)
     {
+        if (auto it = live.find (id); it != live.end()) repaintNote (it->second);   // ancienne place
         auto n = orig;
         n.start = orig.start + clampedDB;
         n.pitch = juce::jlimit (0, 127, orig.pitch + dP);
         proc.setNote (n);
+        repaintNote (n);                                                           // nouvelle place
         if (id == dragNote.id) dragNote = n;
     }
     if (dP != 0 || dragOriginals.size() == 1) { proc.auditionNote (dragNote.pitch); }
-    repaint();
 }
 
-void SharedPianoRoll::mouseUp (const juce::MouseEvent&)
+void SharedPianoRoll::repaintNote (const lh::Note& n)
 {
+    repaint (juce::Rectangle<int> ((int) beatToX (n.start) - 2, pitchToY (n.pitch) - 2,
+                                   (int) (beatToX (n.start + n.len) - beatToX (n.start)) + 6, rowH + 4));
+}
+
+void SharedPianoRoll::mouseUp (const juce::MouseEvent& e)
+{
+    if (drag == Drag::move && dragOriginals.size() > 1) repaint();
+    if (drag == Drag::erase)
+    {
+        drag = Drag::none;
+        if (! erasedSomething && e.getDistanceFromDragStart() < 4)
+            showContextMenu (juce::jmax (0.0, snap (xToBeat (e.position.x))));
+        return;
+    }
     if (drag == Drag::stretchAll && std::abs (stretchFactor - 1.0) > 1.0e-6)
         scaleAll (stretchFactor);
     if (drag == Drag::move || drag == Drag::resize)
@@ -877,7 +926,7 @@ bool SharedPianoRoll::keyPressed (const juce::KeyPress& k)
     if (is ('c')) { copySelection(); return true; }
     if (is ('x')) { cutSelection(); return true; }
     if (is ('v')) { pasteAtCursor(); return true; }
-    if (is ('d')) { duplicateSelection(); return true; }
+    if (is ('d') || is ('b')) { duplicateSelection(); return true; }   // Ctrl+B comme FL : à la suite
     if (code == juce::KeyPress::deleteKey || code == juce::KeyPress::backspaceKey) { deleteSelection(); return true; }
     if (code == juce::KeyPress::escapeKey) { clearSelection(); return true; }
     if (code == juce::KeyPress::leftKey)  { moveSelection (-gridBeats, 0); return true; }
@@ -912,4 +961,275 @@ void SharedPianoRoll::filesDropped (const juce::StringArray& files, int x, int)
     for (auto& f : files)
         if (f.endsWithIgnoreCase (".mid") || f.endsWithIgnoreCase (".midi")) mids.add (f);
     importMidiFiles (mids, juce::jmax (0.0, snap (xToBeat (x))), true);
+}
+
+//==============================================================================
+// Piste de contrôle
+EventLane::EventLane (LocalHeartProcessor& p, SharedPianoRoll& r) : proc (p), roll (r)
+{
+    setOpaque (true);
+}
+
+juce::String EventLane::propName() const
+{
+    switch (prop)
+    {
+        case Prop::vel:     return juce::String::fromUTF8 ("V\xc3\xa9locit\xc3\xa9");
+        case Prop::pan:     return "Pan";
+        case Prop::rel:     return "Release";
+        case Prop::fine:    return "Pitch fin";
+        case Prop::rep:     return juce::String::fromUTF8 ("R\xc3\xa9p\xc3\xa9tition");
+        case Prop::chPan:   return "Pan piste";
+        case Prop::chVol:   return "Volume piste";
+        case Prop::chPitch: return "Pitch piste";
+    }
+    return {};
+}
+
+juce::Rectangle<int> EventLane::plotArea() const
+{
+    return getLocalBounds().withTrimmedLeft (SharedPianoRoll::keysW).reduced (0, 8);
+}
+
+float EventLane::yToNorm (int y) const
+{
+    auto a = plotArea();
+    return juce::jlimit (0.0f, 1.0f, 1.0f - (float) (y - a.getY()) / (float) juce::jmax (1, a.getHeight()));
+}
+
+int EventLane::normToY (float n) const
+{
+    auto a = plotArea();
+    return a.getY() + juce::roundToInt ((1.0f - n) * a.getHeight());
+}
+
+float EventLane::noteNorm (const lh::Note& n) const
+{
+    switch (prop)
+    {
+        case Prop::vel:  return (n.vel - 1) / 126.0f;
+        case Prop::pan:  return n.pan * 0.5f + 0.5f;
+        case Prop::rel:  return n.rel;
+        case Prop::fine: return n.fine / 200.0f + 0.5f;
+        case Prop::rep:  return n.rep / 8.0f;
+        default:         return 0.0f;
+    }
+}
+
+void EventLane::setNoteNorm (lh::Note& n, float v) const
+{
+    switch (prop)
+    {
+        case Prop::vel:  n.vel = juce::jlimit (1, 127, 1 + juce::roundToInt (v * 126.0f)); break;
+        case Prop::pan:  n.pan = std::abs (v - 0.5f) < 0.02f ? 0.0f : v * 2.0f - 1.0f; break;
+        case Prop::rel:  n.rel = v; break;
+        case Prop::fine: n.fine = std::abs (v - 0.5f) < 0.02f ? 0.0f : (float) juce::roundToInt ((v - 0.5f) * 200.0f); break;
+        case Prop::rep:  n.rep = juce::roundToInt (v * 8.0f); break;
+        default: break;
+    }
+}
+
+float EventLane::channelNorm() const
+{
+    auto& t = proc.getTrack();
+    switch (prop)
+    {
+        case Prop::chPan:   return t.chPan * 0.5f + 0.5f;
+        case Prop::chVol:   return t.chVol / 1.5f;
+        case Prop::chPitch: return t.chPitch / 48.0f + 0.5f;
+        default:            return 0.0f;
+    }
+}
+
+juce::String EventLane::valueText (float v) const
+{
+    switch (prop)
+    {
+        case Prop::vel:     return juce::String (1 + juce::roundToInt (v * 126.0f));
+        case Prop::pan:
+        case Prop::chPan:
+        {
+            const int p = juce::roundToInt ((v * 2.0f - 1.0f) * 100.0f);
+            return p == 0 ? juce::String ("Centre") : (p < 0 ? "G " + juce::String (-p) + "%" : "D " + juce::String (p) + "%");
+        }
+        case Prop::rel:     return juce::String (juce::roundToInt (v * 100.0f)) + "%";
+        case Prop::fine:    return juce::String (juce::roundToInt ((v - 0.5f) * 200.0f)) + " ct";
+        case Prop::rep:     { const int r = juce::roundToInt (v * 8.0f); return r == 0 ? juce::String ("Simple") : "x" + juce::String (r + 1); }
+        case Prop::chVol:   return juce::String (juce::roundToInt (v * 150.0f)) + "%";
+        case Prop::chPitch: { const int st = juce::roundToInt ((v - 0.5f) * 48.0f); return (st > 0 ? "+" : "") + juce::String (st) + " st"; }
+    }
+    return {};
+}
+
+void EventLane::paint (juce::Graphics& g)
+{
+    auto b = getLocalBounds();
+    g.fillAll (juce::Colour (0xff15171b));
+    auto a = plotArea();
+
+    // Grille (mesures / temps) alignée sur le piano roll
+    const double L = proc.getTrack().loopBeats;
+    const int vx = roll.viewX();
+    for (double beat = 0.0; beat <= L + 1.0e-6; beat += 1.0)
+    {
+        const int x = (int) roll.beatToX (beat) - vx;
+        if (x < SharedPianoRoll::keysW || x > b.getRight()) continue;
+        g.setColour (std::fmod (beat, 4.0) < 1.0e-6 ? juce::Colour (0xff3a414b) : juce::Colour (0xff23272d));
+        g.fillRect (x, 0, 1, b.getHeight());
+    }
+    // repères 0 / 50 / 100 %
+    g.setColour (juce::Colour (0xff2a2f36));
+    for (float n : { 0.0f, 0.5f, 1.0f }) g.drawHorizontalLine (normToY (n), (float) a.getX(), (float) a.getRight());
+    if (centered())
+    {
+        g.setColour (juce::Colour (0xff4a525e));
+        g.drawHorizontalLine (normToY (0.5f), (float) a.getX(), (float) a.getRight());
+    }
+
+    if (isChannel())
+    {
+        // Valeur unique pour toute la piste
+        const float v = channelNorm();
+        const int y = normToY (v);
+        const int y0 = centered() ? normToY (0.5f) : a.getBottom();
+        g.setColour (theme::accent().withAlpha (0.22f));
+        g.fillRect (juce::Rectangle<int> (a.getX(), juce::jmin (y, y0), a.getWidth(), std::abs (y0 - y)));
+        g.setColour (theme::accent());
+        g.fillRect (a.getX(), y - 1, a.getWidth(), 2);
+        theme::lcdText (g, propName().toUpperCase() + " : " + valueText (v), a.withHeight (24).translated (10, 2), 20.0f, juce::Justification::centredLeft);
+    }
+    else
+    {
+        // Une tige par note (au début de la note), couleur = auteur
+        const int base = centered() ? normToY (0.5f) : a.getBottom();
+        for (auto& [id, n] : proc.getTrack().notes)
+        {
+            const int x = (int) roll.beatToX (n.start) - vx + 2;
+            if (x < SharedPianoRoll::keysW - 4 || x > b.getRight() + 4) continue;
+            const float v = noteNorm (n);
+            const int y = normToY (v);
+            const bool sel = roll.isSelected (id);
+            auto c = roll.colourForUser ? roll.colourForUser (n.by) : theme::text;
+            if (roll.hasSelection() && ! sel) c = c.withAlpha (0.35f);
+            g.setColour (c.withAlpha (0.25f));
+            g.fillRect (x - 2, juce::jmin (y, base), 5, std::abs (base - y));
+            g.setColour (c);
+            g.fillRect (x, juce::jmin (y, base), 1, std::abs (base - y));
+            g.fillEllipse ((float) x - 4.0f, (float) y - 4.0f, 9.0f, 9.0f);
+            g.setColour (juce::Colours::black);
+            g.drawEllipse ((float) x - 4.0f, (float) y - 4.0f, 9.0f, 9.0f, 1.0f);
+        }
+        if (hover.x > SharedPianoRoll::keysW)
+        {
+            g.setColour (theme::text);
+            g.setFont (theme::font (11.0f, 600));
+            g.drawText (valueText (yToNorm (hover.y)), hover.x + 8, hover.y - 16, 90, 14, juce::Justification::centredLeft);
+        }
+    }
+
+    // En-tête « Control » (comme FL)
+    auto head = b.withWidth (SharedPianoRoll::keysW);
+    g.setColour (juce::Colour (0xff1d2025));
+    g.fillRect (head);
+    g.setColour (juce::Colours::black);
+    g.fillRect (head.getRight() - 2, 0, 2, b.getHeight());
+    g.setColour (theme::warn);
+    g.setFont (theme::caps (13.0f));
+    g.drawText (juce::String::fromUTF8 ("Control \xe2\x96\xbe"), head.withHeight (26).translated (0, 6), juce::Justification::centred);
+    g.setColour (theme::text);
+    g.setFont (theme::caps (11.0f));
+    g.drawFittedText (propName(), head.withTrimmedTop (32).reduced (4, 0).withHeight (30), juce::Justification::centredTop, 2);
+    g.setColour (juce::Colours::black);
+    g.drawHorizontalLine (0, 0.0f, (float) b.getWidth());
+}
+
+void EventLane::showMenu()
+{
+    juce::PopupMenu m;
+    m.addSectionHeader (juce::String::fromUTF8 ("Propri\xc3\xa9t\xc3\xa9s des notes"));
+    m.addItem (1, juce::String::fromUTF8 ("V\xc3\xa9locit\xc3\xa9"), true, prop == Prop::vel);
+    m.addItem (2, "Pan", true, prop == Prop::pan);
+    m.addItem (3, "Release", true, prop == Prop::rel);
+    m.addItem (4, "Pitch fin", true, prop == Prop::fine);
+    m.addItem (5, juce::String::fromUTF8 ("R\xc3\xa9p\xc3\xa9tition (note repeat)"), true, prop == Prop::rep);
+    m.addColumnBreak();
+    m.addSectionHeader (juce::String::fromUTF8 ("Contr\xc3\xb4les de la piste"));
+    m.addItem (6, "Pan de la piste", true, prop == Prop::chPan);
+    m.addItem (7, "Volume de la piste", true, prop == Prop::chVol);
+    m.addItem (8, "Pitch de la piste", true, prop == Prop::chPitch);
+    juce::Component::SafePointer<EventLane> safe (this);
+    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this).withTargetScreenArea (getScreenBounds().withWidth (SharedPianoRoll::keysW)),
+                     [safe] (int r)
+    {
+        if (safe == nullptr || r <= 0) return;
+        static const Prop props[] = { Prop::vel, Prop::pan, Prop::rel, Prop::fine, Prop::rep, Prop::chPan, Prop::chVol, Prop::chPitch };
+        safe->prop = props[r - 1];
+        safe->repaint();
+    });
+}
+
+void EventLane::applyAt (int x, int y, int fromX)
+{
+    const float v = yToNorm (y);
+    if (isChannel())
+    {
+        auto& t = proc.getTrack();
+        float vol = t.chVol, pan = t.chPan, pitch = t.chPitch;
+        if (prop == Prop::chVol)   vol = v * 1.5f;
+        if (prop == Prop::chPan)   pan = std::abs (v - 0.5f) < 0.02f ? 0.0f : v * 2.0f - 1.0f;
+        if (prop == Prop::chPitch) pitch = (float) juce::roundToInt ((v - 0.5f) * 48.0f);
+        if (vol != t.chVol || pan != t.chPan || pitch != t.chPitch) proc.setChannel (vol, pan, pitch);
+        repaint();
+        return;
+    }
+
+    // Toutes les notes dont le début est sous le trait de la souris
+    const int x0 = juce::jmin (x, fromX) - 5, x1 = juce::jmax (x, fromX) + 5;
+    const int vx = roll.viewX();
+    std::vector<lh::Note> changed;
+    for (auto& [id, n] : proc.getTrack().notes)
+    {
+        if (roll.hasSelection() && ! roll.isSelected (id)) continue;
+        const int nx = (int) roll.beatToX (n.start) - vx + 2;
+        if (nx < x0 || nx > x1) continue;
+        auto m = n;
+        setNoteNorm (m, v);
+        if (m.vel != n.vel || m.pan != n.pan || m.rel != n.rel || m.fine != n.fine || m.rep != n.rep)
+            changed.push_back (m);
+    }
+    for (auto& n : changed) proc.setNote (n);
+    if (! changed.empty() && prop == Prop::vel) proc.auditionNote (changed.front().pitch, changed.front().vel);
+    repaint();
+}
+
+void EventLane::mouseDown (const juce::MouseEvent& e)
+{
+    if (e.x < SharedPianoRoll::keysW) { showMenu(); return; }
+    lastX = e.x;
+    applyAt (e.x, e.y, e.x);
+}
+
+void EventLane::mouseDrag (const juce::MouseEvent& e)
+{
+    if (e.getMouseDownX() < SharedPianoRoll::keysW) return;
+    hover = e.getPosition();
+    applyAt (e.x, e.y, lastX);
+    lastX = e.x;
+}
+
+void EventLane::mouseUp (const juce::MouseEvent&) {}
+
+void EventLane::mouseMove (const juce::MouseEvent& e)
+{
+    hover = e.getPosition();
+    setMouseCursor (e.x < SharedPianoRoll::keysW ? juce::MouseCursor::PointingHandCursor : juce::MouseCursor::CrosshairCursor);
+    repaint();
+}
+
+void EventLane::mouseDoubleClick (const juce::MouseEvent& e)
+{
+    if (e.x < SharedPianoRoll::keysW) return;
+    // Double-clic : valeur par défaut
+    const float def = prop == Prop::vel ? 99.0f / 126.0f : prop == Prop::chVol ? 1.0f / 1.5f : prop == Prop::rep ? 0.0f : 0.5f;
+    applyAt (e.x, normToY (def), e.x);
 }

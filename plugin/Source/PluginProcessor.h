@@ -61,6 +61,8 @@ public:
     void setNote (const lh::Note&);
     void deleteNote (const juce::String& noteId);
     void setLoopBeats (double beats);
+    /** Contrôles de la piste (partagés) : volume 0..1.5, pan -1..1, transposition en demi-tons */
+    void setChannel (float vol, float pan, float pitch);
 
     /** Zone de boucle locale (sélection dans la règle). Chacun a la sienne : ça ne gêne pas l'autre. */
     void setRegion (double startBeat, double lengthBeats, bool enabled);
@@ -144,6 +146,9 @@ private:
     std::vector<std::shared_ptr<RemoteLoop>> remoteKeep;
     std::atomic<bool> useRemote { false }, needAvailRefresh { false };
     std::atomic<bool> regionOn { false };
+    std::atomic<float> chVolA { 1.0f }, chPanA { 0.0f };
+    float mixL = 1.0f, mixR = 1.0f;
+    void applyChannelMix (juce::AudioBuffer<float>&, int numSamples);
     std::atomic<double> regionStart { 0.0 }, regionLen { 4.0 };
     double requestedBpm = 0.0;
     juce::String rendererName, renderStatus;

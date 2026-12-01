@@ -12,7 +12,7 @@ public:
     BuiltinSynth()
     {
         for (int i = 0; i < 16; ++i)
-            synth.addVoice (new Voice());
+            synth.addVoice (new Voice (synth.pan));
         synth.addSound (new Sound());
     }
 
@@ -38,7 +38,7 @@ private:
 
     struct Voice final : juce::SynthesiserVoice
     {
-        Voice()
+        explicit Voice (const float& p) : panRef (p)
         {
             params.attack = 0.003f;
             params.decay = 1.4f;
@@ -48,9 +48,14 @@ private:
 
         bool canPlaySound (juce::SynthesiserSound* s) override { return dynamic_cast<Sound*> (s) != nullptr; }
 
-        void startNote (int note, float velocity, juce::SynthesiserSound*, int) override
+        void startNote (int note, float velocity, juce::SynthesiserSound*, int wheel) override
         {
-            const double freq = juce::MidiMessage::getMidiNoteInHertz (note);
+            // pitch fin (molette de pitch : ±2 demi-tons) et pan de la note
+            const double bend = (wheel - 8192) / 8192.0 * 2.0;
+            const double freq = juce::MidiMessage::getMidiNoteInHertz (note) * std::pow (2.0, bend / 12.0);
+            const float pn = juce::jlimit (-1.0f, 1.0f, panRef);
+            gainL = std::cos ((pn + 1.0f) * juce::MathConstants<float>::pi * 0.25f) * 1.414f;
+            gainR = std::sin ((pn + 1.0f) * juce::MathConstants<float>::pi * 0.25f) * 1.414f;
             delta = juce::MathConstants<double>::twoPi * freq / getSampleRate();
             phase = 0.0;
             t = 0.0;
@@ -60,8 +65,12 @@ private:
             env.noteOn();
         }
 
-        void stopNote (float, bool allowTailOff) override
+        void stopNote (float releaseVel, bool allowTailOff) override
         {
+            // release : relâchement plus court quand la vélocité de relâchement est forte
+            auto rp = params;
+            rp.release = params.release * (1.6f - juce::jlimit (0.0f, 1.0f, releaseVel) * 1.4f);
+            env.setParameters (rp);
             if (allowTailOff) env.noteOff();
             else { env.reset(); clearCurrentNote(); }
         }
@@ -82,8 +91,8 @@ private:
                                + bright * (0.45 * std::sin (2.0 * phase) + 0.18 * std::sin (3.0 * phase)
                                            + 0.06 * std::sin (7.0 * phase));
                 const float v = (float) s * level * env.getNextSample();
-                out.addSample (0, i, v);
-                if (out.getNumChannels() > 1) out.addSample (1, i, v);
+                out.addSample (0, i, v * gainL);
+                if (out.getNumChannels() > 1) out.addSample (1, i, v * gainR);
                 phase += delta;
                 if (phase > juce::MathConstants<double>::twoPi) phase -= juce::MathConstants<double>::twoPi;
                 t += dt;
@@ -93,9 +102,20 @@ private:
         juce::ADSR env;
         juce::ADSR::Parameters params;
         double phase = 0.0, delta = 0.0, t = 0.0;
-        float level = 0.0f;
+        float level = 0.0f, gainL = 1.0f, gainR = 1.0f;
+        const float& panRef;
     };
 
-    juce::Synthesiser synth;
+    // Synthé qui retient le dernier pan (CC 10) pour les nouvelles notes
+    struct PanSynth final : juce::Synthesiser
+    {
+        float pan = 0.0f;
+        void handleController (int ch, int cc, int value) override
+        {
+            if (cc == 10) pan = (value - 64) / 63.0f;
+            juce::Synthesiser::handleController (ch, cc, value);
+        }
+    };
+    PanSynth synth;
 };
 } // namespace lh

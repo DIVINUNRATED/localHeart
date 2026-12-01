@@ -67,6 +67,9 @@ private:
     SharedPianoRoll pianoRoll;
     RollViewport viewport;
     RulerBar ruler;
+    EventLane lane;
+    juce::String notesSignature;   // pour ne redessiner le piano roll que si les notes ont changé
+    juce::String computeNotesSignature();
     TracksPanel tracksPanel;
     MidiPanel midiPanel;
     WingsButton wingsBtn;

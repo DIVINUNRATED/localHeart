@@ -247,7 +247,7 @@ struct Engine::Graph
 
     // clavier (mono, dernière note jouée)
     std::array<int, 16> held {}; int nHeld = 0;
-    float pitch = 0.0f, vel = 0.0f; bool gate = false;
+    float pitch = 0.0f, vel = 0.0f, bend = 0.0f; bool gate = false;
 
     float in (const Node& n, int i) const
     {
@@ -397,6 +397,8 @@ void Engine::render (float* L, float* R, int numSamples, const juce::MidiBuffer&
                     }
                 g->gate = g->nHeld > 0;
             }
+            else if (m.isPitchWheel())
+                g->bend = (m.getPitchWheelValue() - 8192) / 8192.0f * 2.0f / 12.0f;
             else if (m.isAllNotesOff() || m.isAllSoundOff())
             {
                 g->nHeld = 0;
@@ -404,7 +406,7 @@ void Engine::render (float* L, float* R, int numSamples, const juce::MidiBuffer&
             }
             ++midiIt;
         }
-        if (g->nHeld > 0) g->pitch = (g->held[(size_t) g->nHeld - 1] - 60) / 12.0f;
+        if (g->nHeld > 0) g->pitch = (g->held[(size_t) g->nHeld - 1] - 60) / 12.0f + g->bend;
 
         float outL = 0.0f, outR = 0.0f;
 

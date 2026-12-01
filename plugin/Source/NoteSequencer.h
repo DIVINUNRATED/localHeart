@@ -7,7 +7,7 @@
 
 namespace lh
 {
-struct SeqNote { int pitch; double start, len; int vel; };
+struct SeqNote { int pitch; double start, len; int vel; float pan = 0.0f, rel = 0.5f, fine = 0.0f; };
 
 // Copie figée des notes d'une piste, lue par le thread audio.
 struct NoteSnapshot
@@ -82,9 +82,9 @@ public:
             const double len = juce::jmin (n.len, L - 1.0e-4);
             const double tOff = n.start + len;
             for (double k = std::ceil ((a - n.start) / L - 1.0e-9); n.start + k * L < b; k += 1.0)
-                events.push_back ({ n.start + k * L, true, n.pitch, n.vel });
+                events.push_back ({ n.start + k * L, true, n.pitch, n.vel, n.pan, n.rel, n.fine });
             for (double k = std::ceil ((a - tOff) / L - 1.0e-9); tOff + k * L < b; k += 1.0)
-                events.push_back ({ tOff + k * L, false, n.pitch, 0 });
+                events.push_back ({ tOff + k * L, false, n.pitch, 0, n.pan, n.rel, n.fine });
         }
 
         std::sort (events.begin(), events.end(), [] (const Ev& x, const Ev& y)
@@ -95,15 +95,19 @@ public:
         for (auto& e : events)
         {
             auto& c = active[(size_t) e.pitch];
+            const int smp = sampleOf (e.time);
             if (e.on)
             {
-                out.addEvent (juce::MidiMessage::noteOn (1, e.pitch, (juce::uint8) e.vel), sampleOf (e.time));
+                // Pan et pitch fin de la note, envoyés juste avant elle
+                out.addEvent (juce::MidiMessage::controllerEvent (1, 10, juce::jlimit (0, 127, (int) std::lround (64.0f + e.pan * 63.0f))), smp);
+                out.addEvent (juce::MidiMessage::pitchWheel (1, juce::jlimit (0, 16383, (int) std::lround (8192.0f + e.fine / 200.0f * 8191.0f))), smp);
+                out.addEvent (juce::MidiMessage::noteOn (1, e.pitch, (juce::uint8) e.vel), smp);
                 ++c;
             }
             else if (c > 0)
             {
                 --c;
-                out.addEvent (juce::MidiMessage::noteOff (1, e.pitch), sampleOf (e.time));
+                out.addEvent (juce::MidiMessage::noteOff (1, e.pitch, (juce::uint8) juce::jlimit (1, 127, (int) std::lround (e.rel * 127.0f))), smp);
             }
         }
 
@@ -122,7 +126,7 @@ public:
     }
 
 private:
-    struct Ev { double time; bool on; int pitch; int vel; };
+    struct Ev { double time; bool on; int pitch; int vel; float pan, rel, fine; };
     std::vector<Ev> events; // réservé à l'avance pour ne pas allouer dans le thread audio
 
 public:

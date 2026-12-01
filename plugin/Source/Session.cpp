@@ -11,6 +11,10 @@ juce::var Note::toVar() const
     o->setProperty ("s", start);
     o->setProperty ("l", len);
     o->setProperty ("v", vel);
+    if (pan != 0.0f)  o->setProperty ("pan", pan);
+    if (rel != 0.5f)  o->setProperty ("rel", rel);
+    if (fine != 0.0f) o->setProperty ("fine", fine);
+    if (rep != 0)     o->setProperty ("rep", rep);
     o->setProperty ("by", by);
     return juce::var (o);
 }
@@ -23,6 +27,10 @@ Note Note::fromVar (const juce::var& v)
     n.start = juce::jmax (0.0, (double) v.getProperty ("s", 0.0));
     n.len = juce::jmax (1.0 / 64.0, (double) v.getProperty ("l", 1.0));
     n.vel = juce::jlimit (1, 127, (int) v.getProperty ("v", 100));
+    n.pan = juce::jlimit (-1.0f, 1.0f, (float) (double) v.getProperty ("pan", 0.0));
+    n.rel = juce::jlimit (0.0f, 1.0f, (float) (double) v.getProperty ("rel", 0.5));
+    n.fine = juce::jlimit (-100.0f, 100.0f, (float) (double) v.getProperty ("fine", 0.0));
+    n.rep = juce::jlimit (0, 8, (int) v.getProperty ("rep", 0));
     n.by = v.getProperty ("by", "").toString();
     return n;
 }
@@ -54,6 +62,9 @@ juce::var Track::toVar() const
     }
     o->setProperty ("slots", slotArr);
     if (patch.isNotEmpty()) o->setProperty ("patch", patch);
+    auto* ch = new juce::DynamicObject();
+    ch->setProperty ("vol", chVol); ch->setProperty ("pan", chPan); ch->setProperty ("pitch", chPitch);
+    o->setProperty ("chan", juce::var (ch));
     return juce::var (o);
 }
 
@@ -62,6 +73,12 @@ Track Track::fromVar (const juce::var& v)
     Track t;
     t.id = v.getProperty ("id", "").toString();
     t.patch = v.getProperty ("patch", "").toString();
+    {
+        auto ch = v.getProperty ("chan", juce::var());
+        t.chVol = (float) (double) ch.getProperty ("vol", 1.0);
+        t.chPan = (float) (double) ch.getProperty ("pan", 0.0);
+        t.chPitch = (float) (double) ch.getProperty ("pitch", 0.0);
+    }
     t.loopBeats = (double) v.getProperty ("loopBeats", 16.0);
 
     if (auto* no = v.getProperty ("notes", juce::var()).getDynamicObject())
@@ -239,6 +256,7 @@ juce::String Session::keyFor (const juce::var& op)
     if (type == "note_del") return "n|" + track + "|" + op.getProperty ("id", "").toString();
     if (type == "loop_len") return "l|" + track;
     if (type == "patch_set") return "x|" + track;
+    if (type == "chan_set") return "c|" + track;
     if (type == "slot_set" || type == "slot_state") return "s|" + track + "|" + op.getProperty ("idx", 0).toString();
     if (type == "bpm") return "bpm";
     if (type == "midi_add") return "m|" + op.getProperty ("midi", juce::var()).getProperty ("id", "").toString();
@@ -286,6 +304,11 @@ void Session::publishTrack (const Track& t)
         o->setProperty ("idx", i);
         o->setProperty ("plugin", s.plugin);
         o->setProperty ("state", s.state);
+        submit (juce::var (o));
+    }
+    {
+        auto* o = mk ("chan_set");
+        o->setProperty ("vol", t.chVol); o->setProperty ("pan", t.chPan); o->setProperty ("pitch", t.chPitch);
         submit (juce::var (o));
     }
     if (t.patch.isNotEmpty())
@@ -399,6 +422,13 @@ void Session::applyOp (const juce::var& op, bool local)
     {
         t.notes.erase (op.getProperty ("id", "").toString());
         c.kind = ChangeKind::notes;
+    }
+    else if (type == "chan_set")
+    {
+        t.chVol = juce::jlimit (0.0f, 1.5f, (float) (double) op.getProperty ("vol", 1.0));
+        t.chPan = juce::jlimit (-1.0f, 1.0f, (float) (double) op.getProperty ("pan", 0.0));
+        t.chPitch = juce::jlimit (-24.0f, 24.0f, (float) (double) op.getProperty ("pitch", 0.0));
+        c.kind = ChangeKind::channel;
     }
     else if (type == "patch_set")
     {

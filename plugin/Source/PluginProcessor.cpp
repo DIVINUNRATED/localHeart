@@ -88,6 +88,8 @@ void LocalHeartProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
     currentSampleRate = sampleRate;
     currentBlockSize = samplesPerBlock;
     work.setSize (32, juce::jmax (samplesPerBlock, 4096));
+    instWork.setSize (32, juce::jmax (samplesPerBlock, 4096));
+    midiCopy.ensureSize (8192);
     sequencer.reset();
     builtin.prepare (sampleRate);
     if (srChanged || ! modularPrepared)
@@ -180,30 +182,45 @@ void LocalHeartProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::
         work.setSize (work.getNumChannels(), n, false, false, true);
     work.clear();
 
-    bool first = true;
-    if (! slot0Used.load())
+    // 1) Sons intégrés : synthé localHeart (s'il est actif), sinon piano intégré quand il n'y a aucun instrument
+    if (modular.isActive())
+        modular.render (work.getWritePointer (0), work.getWritePointer (1), n, genMidi);
+    else if (! anyInstrument.load())
     {
-        // Pas d'instrument choisi : le piano intégré joue les notes
-        if (modular.isActive())
-            modular.render (work.getWritePointer (0), work.getWritePointer (1), n, genMidi);
-        else
-        {
-            juce::AudioBuffer<float> view (work.getArrayOfWritePointers(), 2, n);
-            builtin.render (view, genMidi, n);
-        }
-        first = false;
+        juce::AudioBuffer<float> view (work.getArrayOfWritePointers(), 2, n);
+        builtin.render (view, genMidi, n);
     }
+
+    // 2) Instruments : tous en parallèle, ils reçoivent les mêmes notes ; on additionne
+    if (instWork.getNumSamples() < n)
+        instWork.setSize (instWork.getNumChannels(), n, false, false, true);
     for (auto& s : live)
     {
-        if (s.instance == nullptr) continue;
+        if (s.instance == nullptr || ! s.instrument) continue;
+        auto& inst = *s.instance;
+        inst.setPlayHead (getPlayHead());
+        const int ch = juce::jlimit (1, instWork.getNumChannels(),
+                                     juce::jmax (inst.getTotalNumInputChannels(), inst.getTotalNumOutputChannels()));
+        instWork.clear (0, n);
+        juce::AudioBuffer<float> view (instWork.getArrayOfWritePointers(), ch, n);
+        midiCopy.clear();
+        midiCopy.addEvents (genMidi, 0, n, 0);       // chaque instrument a sa copie (un plugin peut écrire dedans)
+        inst.processBlock (view, midiCopy);
+        work.addFrom (0, 0, instWork, 0, 0, n);
+        work.addFrom (1, 0, instWork, ch > 1 ? 1 : 0, 0, n);
+    }
+
+    // 3) Effets : en série, dans l'ordre du rack
+    for (auto& s : live)
+    {
+        if (s.instance == nullptr || s.instrument) continue;
         auto& inst = *s.instance;
         inst.setPlayHead (getPlayHead());
         const int ch = juce::jlimit (1, work.getNumChannels(),
                                      juce::jmax (inst.getTotalNumInputChannels(), inst.getTotalNumOutputChannels()));
         juce::AudioBuffer<float> view (work.getArrayOfWritePointers(), ch, n);
         emptyMidi.clear();
-        inst.processBlock (view, first ? genMidi : emptyMidi);
-        first = false;
+        inst.processBlock (view, emptyMidi);
     }
 
     buffer.copyFrom (0, 0, work, 0, 0, n);
@@ -367,10 +384,11 @@ void LocalHeartProcessor::clearSlot (int i)
     old.reset();
 }
 
-void LocalHeartProcessor::installInstance (int i, std::unique_ptr<juce::AudioPluginInstance> inst)
+void LocalHeartProcessor::installInstance (int i, std::unique_ptr<juce::AudioPluginInstance> inst, bool instrument)
 {
     clearSlot (i);
     auto& s = live[(size_t) i];
+    s.instrument = instrument;
     inst->enableAllBuses();
     inst->prepareToPlay (currentSampleRate, currentBlockSize);
     s.watcher = std::make_unique<ParamWatcher> (*this, i);
@@ -416,7 +434,7 @@ void LocalHeartProcessor::rebuildSlot (int i)
         if (juce::isPositiveAndBelow (p, params.size()))
             params[p]->setValue (v);
 
-    installInstance (i, std::move (inst));
+    installInstance (i, std::move (inst), slot.isInstrument());
 }
 
 void LocalHeartProcessor::applyPatchToEngine()
@@ -452,22 +470,19 @@ void LocalHeartProcessor::setPatch (const lh::mod::Patch& p)
 bool LocalHeartProcessor::isSynthActive()
 {
     auto& t = getTrack();
-    if (t.slots[0].used) return false;
     if (patchToSend.isNotEmpty()) return lh::mod::Patch::fromJson (patchToSend).active;
     return t.patch.isNotEmpty() && lh::mod::Patch::fromJson (t.patch).active;
 }
 
 void LocalHeartProcessor::useSynthPreset (int index)
 {
-    if (getTrack().slots[0].used) removePlugin (0);
-    setPatch (lh::mod::Patch::makePreset (index));
+    setPatch (lh::mod::Patch::makePreset (index));   // se superpose aux instruments du rack
     flushPatch();
     sendChangeMessage();
 }
 
 void LocalHeartProcessor::useBuiltinPiano()
 {
-    if (getTrack().slots[0].used) removePlugin (0);
     if (hasPatch())
     {
         auto p = getPatch();
@@ -511,7 +526,7 @@ LocalHeartProcessor::SlotStatus LocalHeartProcessor::getSlotStatus (int i) const
 void LocalHeartProcessor::updateAvailability (bool forceRequest)
 {
     auto& t = getTrack();
-    slot0Used = t.slots[0].used;
+    anyInstrument = t.hasInstrument();
     bool anyUsed = false, anyMissing = false;
     for (int i = 0; i < lh::kNumSlots; ++i)
     {
@@ -713,7 +728,7 @@ void LocalHeartProcessor::loadPlugin (int i, const juce::PluginDescription& desc
         return;
     }
 
-    installInstance (i, std::move (inst));
+    installInstance (i, std::move (inst), desc.isInstrument);
 
     auto* o = new juce::DynamicObject();
     o->setProperty ("type", "slot_set");
@@ -727,6 +742,17 @@ void LocalHeartProcessor::loadPlugin (int i, const juce::PluginDescription& desc
     updateAvailability();
     openPluginWindow (i);
     sendChangeMessage();
+}
+
+void LocalHeartProcessor::addPlugin (const juce::PluginDescription& desc)
+{
+    const int i = getTrack().nextFreeSlot();
+    if (i < 0)
+    {
+        juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon, "localHeart", juce::String::fromUTF8 ("Le rack est plein (64 plugins)."));
+        return;
+    }
+    loadPlugin (i, desc);
 }
 
 void LocalHeartProcessor::removePlugin (int i)
@@ -887,12 +913,13 @@ void LocalHeartProcessor::startPendingRender()
         auto* inst = live[(size_t) i].instance.get();
         if (inst == nullptr) continue;
         lh::LoopRenderer::SlotSpec s;
+        s.instrument = live[(size_t) i].instrument;
         s.desc = inst->getPluginDescription();
         inst->getStateInformation (s.state);
         specs.push_back (std::move (s));
     }
     dbg ("rendu : " + juce::String ((int) specs.size()) + " plugin(s)");
-    const bool useBuiltin = ! getTrack().slots[0].used;
+    const bool useBuiltin = ! getTrack().hasInstrument();
     if (specs.empty() && ! useBuiltin) return;
 
     auto* snap = audioNotes.load();

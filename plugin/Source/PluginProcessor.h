@@ -91,6 +91,8 @@ public:
     int getAuditionPitch() const             { return auditionPitch.load(); }
 
     void loadPlugin (int slot, const juce::PluginDescription&);
+    /** Ajoute un plugin à la fin du rack (instrument ou effet selon le plugin) */
+    void addPlugin (const juce::PluginDescription&);
     void removePlugin (int slot);
     void openPluginWindow (int slot);
     void pushFullState (int slot);
@@ -114,6 +116,7 @@ private:
         std::unique_ptr<ParamWatcher> watcher;
         std::unique_ptr<juce::DocumentWindow> window;
         bool missing = false;
+        bool instrument = false;
     };
 
     struct RemoteLoop
@@ -127,7 +130,7 @@ private:
     void rebuildSlot (int slot);
     void rebuildNotes();
     void updateAvailability (bool forceRequest = false);
-    void installInstance (int slot, std::unique_ptr<juce::AudioPluginInstance>);
+    void installInstance (int slot, std::unique_ptr<juce::AudioPluginInstance>, bool instrument);
     void clearSlot (int slot);
     void hostedParamChanged (int slot, int paramIndex, float value);
     void applyRemoteParam (int slot, int paramIndex, float value);
@@ -187,7 +190,9 @@ private:
 
     // Thread audio
     lh::BuiltinSynth builtin;
-    std::atomic<bool> slot0Used { false };
+    std::atomic<bool> anyInstrument { false };
+    juce::AudioBuffer<float> instWork;
+    juce::MidiBuffer midiCopy;
     lh::NoteSequencer sequencer;
     juce::MidiBuffer genMidi, emptyMidi;
     juce::AudioBuffer<float> work;

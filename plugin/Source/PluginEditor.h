@@ -23,7 +23,10 @@ private:
     void changeListenerCallback (juce::ChangeBroadcaster*) override;
     void timerCallback() override;
     void refresh();
-    void showPluginMenu (int slot);
+    /** Menu du rack : instruments (+ sons localHeart) ou effets. replaceSlot >= 0 : remplace ce plugin. */
+    void showRackMenu (bool instrument, int replaceSlot, juce::Component* target);
+    void layoutRack();
+    void paintRackContent (juce::Graphics&);
     void showServerSettings();
     void showCustomize();
     void paintBrand (juce::Graphics&, juce::Rectangle<int>);
@@ -62,6 +65,18 @@ private:
     };
     std::array<SlotRow, lh::kNumSlots> rows;
     juce::TextButton scanBtn, tabTracks, tabMidi;
+
+    // Liste du rack (défile) : instruments en parallèle, effets en série
+    struct RackContent : juce::Component
+    {
+        std::function<void (juce::Graphics&)> painter;
+        void paint (juce::Graphics& g) override { if (painter) painter (g); }
+    } rackContent;
+    juce::Viewport rackView;
+    juce::Label instTitle, fxTitle, builtinHint;
+    juce::TextButton addInstBtn, addFxBtn, builtinBtn, builtinOpen { "Ouvrir" }, builtinRemove;
+    juce::String rackLayoutSig;
+    juce::Rectangle<int> noFxArea;
     int sideTab = 0;
 
     SharedPianoRoll pianoRoll;

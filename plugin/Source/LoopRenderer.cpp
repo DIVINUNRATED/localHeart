@@ -48,6 +48,7 @@ bool LoopRenderer::start (const Request& req, const std::vector<SlotSpec>& slots
 
     // Création des instances sur le thread message (obligatoire pour beaucoup de plugins)
     auto instances = std::make_shared<Instances>();
+    auto flags = std::make_shared<std::vector<bool>>();
     juce::String error;
     for (auto& s : slots)
     {
@@ -63,6 +64,7 @@ bool LoopRenderer::start (const Request& req, const std::vector<SlotSpec>& slots
         inst->setNonRealtime (true);
         inst->prepareToPlay (req.sampleRate, blockSize);
         instances->push_back (std::move (inst));
+        flags->push_back (s.instrument);
     }
 
     busy = true;
@@ -70,7 +72,7 @@ bool LoopRenderer::start (const Request& req, const std::vector<SlotSpec>& slots
     auto aliveFlag = alive;
     auto* self = this;
 
-    worker = std::thread ([self, aliveFlag, instances, req, notes, done, blockSize, builtinInstrument, patchJson]
+    worker = std::thread ([self, aliveFlag, instances, flags, req, notes, done, blockSize, builtinInstrument, patchJson]
     {
         BuiltinSynth keys;
         keys.prepare (req.sampleRate);
@@ -93,7 +95,9 @@ bool LoopRenderer::start (const Request& req, const std::vector<SlotSpec>& slots
 
         juce::AudioBuffer<float> out (2, juce::jmax (1, loopSamples));
         out.clear();
-        juce::AudioBuffer<float> work (maxCh, blockSize);
+        juce::AudioBuffer<float> work (maxCh, blockSize), instWork (maxCh, blockSize);
+        juce::MidiBuffer midiCopy;
+        midiCopy.ensureSize (8192);
         juce::MidiBuffer midi, noMidi;
         NoteSequencer seq;
 
@@ -107,24 +111,37 @@ bool LoopRenderer::start (const Request& req, const std::vector<SlotSpec>& slots
             seq.process (&notes, true, head.ppq, req.bpm, req.sampleRate, n, midi);
 
             work.clear();
-            if (builtinInstrument)
+            // Sons intégrés : synthé (s'il est actif), sinon piano quand il n'y a aucun instrument
+            if (modular.isActive())
+                modular.render (work.getWritePointer (0), work.getWritePointer (1), n, midi);
+            else if (builtinInstrument)
             {
-                if (modular.isActive())
-                    modular.render (work.getWritePointer (0), work.getWritePointer (1), n, midi);
-                else
-                {
-                    juce::AudioBuffer<float> v2 (work.getArrayOfWritePointers(), 2, n);
-                    keys.render (v2, midi, n);
-                }
-                midi.clear();
+                juce::AudioBuffer<float> v2 (work.getArrayOfWritePointers(), 2, n);
+                keys.render (v2, midi, n);
             }
+            // Instruments en parallèle
             for (size_t i = 0; i < instances->size(); ++i)
             {
+                if (! (*flags)[i]) continue;
+                auto& inst = (*instances)[i];
+                const int ch = juce::jlimit (1, instWork.getNumChannels(), juce::jmax (inst->getTotalNumInputChannels(), inst->getTotalNumOutputChannels()));
+                instWork.clear();
+                juce::AudioBuffer<float> view (instWork.getArrayOfWritePointers(), ch, n);
+                midiCopy.clear();
+                midiCopy.addEvents (midi, 0, n, 0);
+                inst->processBlock (view, midiCopy);
+                work.addFrom (0, 0, instWork, 0, 0, n);
+                work.addFrom (1, 0, instWork, ch > 1 ? 1 : 0, 0, n);
+            }
+            // Effets en série
+            for (size_t i = 0; i < instances->size(); ++i)
+            {
+                if ((*flags)[i]) continue;
                 auto& inst = (*instances)[i];
                 const int ch = juce::jmax (inst->getTotalNumInputChannels(), inst->getTotalNumOutputChannels());
-                juce::AudioBuffer<float> view (work.getArrayOfWritePointers(), juce::jmax (1, ch), n);
+                juce::AudioBuffer<float> view (work.getArrayOfWritePointers(), juce::jlimit (1, work.getNumChannels(), ch), n);
                 noMidi.clear();
-                inst->processBlock (view, i == 0 ? midi : noMidi);
+                inst->processBlock (view, noMidi);
             }
 
             // Copie de la partie qui tombe dans le 2e tour

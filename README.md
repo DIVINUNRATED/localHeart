@@ -41,6 +41,14 @@ Bosser à plusieurs sur les mêmes pistes, chacun dans son FL Studio, en direct.
 **MIDI partagés** : importe un .mid (ou glisse-le), toute la room le voit ; glisse-le dans le piano roll pour l'ajouter.
 **Interface** : couleur des voyants, image d'arrière-plan, grain d'usure, rack à gauche/droite, ordre des outils.
 
+## Rack
+
+Chaque piste a un rack de **jusqu'à 64 plugins** :
+- **Instruments** (« + Instrument ») : autant que tu veux, joués **en parallèle** sur les mêmes notes (couches).
+- **Effets** (« + Effet ») : autant que tu veux, appliqués **en série** sur l'ensemble, dans l'ordre de la liste.
+- Clic sur le nom d'un plugin = le remplacer ; « Ouvrir » = son interface ; « × » = le retirer.
+- Le synthé localHeart se superpose aux instruments ; sans instrument ni synthé, c'est le piano intégré qui joue.
+
 ## Synthé localHeart
 
 Dans le rack, **+ Instrument** : « Piano intégré » ou « Synthé localHeart » (presets Départ, Basse, Pad, Lead, Pluck).

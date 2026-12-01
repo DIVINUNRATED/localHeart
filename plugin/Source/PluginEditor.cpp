@@ -303,25 +303,62 @@ LocalHeartEditor::LocalHeartEditor (LocalHeartProcessor& p)
     for (int i = 0; i < lh::kNumSlots; ++i)
     {
         auto& r = rows[(size_t) i];
-        r.label.setText (i == 0 ? "INSTRUMENT" : "EFFET " + juce::String (i), juce::dontSendNotification);
         r.label.setFont (caps (10.5f));
         r.label.setColour (juce::Label::textColourId, dim);
         r.label.setBorderSize ({ 0, 2, 0, 0 });
-        addAndMakeVisible (r.label);
         r.hint.setFont (font (10.0f));
         r.hint.setJustificationType (juce::Justification::centredRight);
         r.hint.setBorderSize ({ 0, 0, 0, 2 });
-        addAndMakeVisible (r.hint);
         r.removeBtn.setButtonText (u8 ("\xc3\x97"));
-        r.pluginBtn.onClick = [this, i] { showPluginMenu (i); };
+        r.pluginBtn.onClick = [this, i] { showRackMenu (proc.getTrack().slots[(size_t) i].isInstrument(), i, &rows[(size_t) i].pluginBtn); };
+        r.pluginBtn.setTooltip ("Remplacer ce plugin");
         r.editBtn.onClick = [this, i] { proc.openPluginWindow (i); };
         r.removeBtn.onClick = [this, i] { proc.removePlugin (i); };
         r.editBtn.setTooltip ("Ouvrir l'interface du plugin");
-        r.removeBtn.setTooltip ("Retirer");
-        addAndMakeVisible (r.pluginBtn);
-        addAndMakeVisible (r.editBtn);
-        addAndMakeVisible (r.removeBtn);
+        r.removeBtn.setTooltip ("Retirer du rack");
+        for (auto* c : std::initializer_list<juce::Component*> { &r.label, &r.hint, &r.pluginBtn, &r.editBtn, &r.removeBtn })
+            rackContent.addChildComponent (c);
     }
+
+    // Sections du rack
+    for (auto* l : { &instTitle, &fxTitle })
+    {
+        l->setFont (caps (11.5f));
+        l->setColour (juce::Label::textColourId, text);
+        l->setBorderSize ({ 0, 2, 0, 0 });
+        rackContent.addAndMakeVisible (l);
+    }
+    instTitle.setText (u8 ("INSTRUMENTS  (en parall\xc3\xa8le)"), juce::dontSendNotification);
+    fxTitle.setText (u8 ("EFFETS  (en s\xc3\xa9rie)"), juce::dontSendNotification);
+    addInstBtn.setButtonText ("+ Instrument");
+    addFxBtn.setButtonText ("+ Effet");
+    addInstBtn.setColour (juce::TextButton::buttonColourId, juce::Colour (0xff2c8a4a));
+    addFxBtn.setColour (juce::TextButton::buttonColourId, juce::Colour (0xff2b5f8a));
+    addInstBtn.setTooltip ("Ajouter un instrument (ils jouent tous les mêmes notes)");
+    addFxBtn.setTooltip (u8 ("Ajouter un effet \xc3\xa0 la fin de la cha\xc3\xaene"));
+    addInstBtn.onClick = [this] { showRackMenu (true, -1, &addInstBtn); };
+    addFxBtn.onClick = [this] { showRackMenu (false, -1, &addFxBtn); };
+    rackContent.addAndMakeVisible (addInstBtn);
+    rackContent.addAndMakeVisible (addFxBtn);
+
+    // Son intégré (synthé localHeart ou piano)
+    builtinBtn.onClick = [this] { showRackMenu (true, -2, &builtinBtn); };
+    builtinBtn.setTooltip (u8 ("Changer de son int\xc3\xa9gr\xc3\xa9 (piano, presets du synth\xc3\xa9)"));
+    builtinOpen.onClick = [this] { soundPage.setVisible (true); soundPage.toFront (true); soundPage.open(); };
+    builtinOpen.setTooltip (u8 ("Ouvrir le Sound Design du synth\xc3\xa9"));
+    builtinRemove.setButtonText (u8 ("\xc3\x97"));
+    builtinRemove.setTooltip (u8 ("Couper le synth\xc3\xa9"));
+    builtinRemove.onClick = [this] { proc.useBuiltinPiano(); };
+    builtinHint.setFont (font (10.0f));
+    builtinHint.setJustificationType (juce::Justification::centredRight);
+    for (auto* c : std::initializer_list<juce::Component*> { &builtinBtn, &builtinOpen, &builtinRemove, &builtinHint })
+        rackContent.addChildComponent (c);
+
+    rackContent.painter = [this] (juce::Graphics& g) { paintRackContent (g); };
+    rackView.setViewedComponent (&rackContent, false);
+    rackView.setScrollBarsShown (true, false);
+    rackView.setScrollBarThickness (7);
+    addAndMakeVisible (rackView);
 
     scanBtn.onClick = [this] { proc.getLibrary().startScan(); };
     addAndMakeVisible (scanBtn);
@@ -360,12 +397,7 @@ LocalHeartEditor::LocalHeartEditor (LocalHeartProcessor& p)
     macros[1] = std::make_unique<MacroKnob> (proc, juce::String::fromUTF8 ("R\xc3\x89SO"), lh::mod::Type::vcf, 1);
     macros[2] = std::make_unique<MacroKnob> (proc, "ATTAQUE", lh::mod::Type::env, 0);
     macros[3] = std::make_unique<MacroKnob> (proc, "RELEASE", lh::mod::Type::env, 3);
-    for (auto& m : macros) addChildComponent (*m);
-    rows[0].editBtn.onClick = [this]
-    {
-        if (proc.isSynthActive()) { soundPage.setVisible (true); soundPage.toFront (true); soundPage.open(); }
-        else proc.openPluginWindow (0);
-    };
+    for (auto& m : macros) rackContent.addChildComponent (*m);
 
     // Ailes : ouvrent la page Sound Design
     wingsBtn.onClick = [this]
@@ -516,18 +548,6 @@ void LocalHeartEditor::paint (juce::Graphics& g)
         lcdText (g, code, roomCodeArea, 30.0f);
     }
 
-    // Voyants des slots du rack
-    auto& t = proc.getTrack();
-    for (int i = 0; i < lh::kNumSlots; ++i)
-    {
-        auto b = rows[(size_t) i].pluginBtn.getBounds();
-        const auto st = proc.getSlotStatus (i);
-        const bool builtin = i == 0 && ! t.slots[0].used;
-        led (g, { (float) b.getX() - 11.0f, (float) b.getCentreY() }, 4.0f,
-             st == LocalHeartProcessor::SlotStatus::missing ? ledOrange : ledGreen,
-             st != LocalHeartProcessor::SlotStatus::empty || builtin);
-    }
-
     // Barre de scan
     auto& lib = proc.getLibrary();
     if (lib.isScanning())
@@ -675,35 +695,21 @@ void LocalHeartEditor::resized()
     rackArea = ui->rackOnRight() ? r.removeFromRight (290) : r.removeFromLeft (290);
     auto left = rackArea.reduced (18, 16);
     rackTitle.setBounds (left.removeFromTop (18));
-    left.removeFromTop (8);
-    for (auto& row : rows)
+    left.removeFromTop (6);
     {
-        auto top = left.removeFromTop (15);
-        row.hint.setBounds (top.removeFromRight (140));
-        row.label.setBounds (top);
-        left.removeFromTop (3);
-        auto ln = left.removeFromTop (32);
-        row.removeBtn.setBounds (ln.removeFromRight (32));
-        ln.removeFromRight (5);
-        row.editBtn.setBounds (ln.removeFromRight (66));
-        ln.removeFromRight (5);
-        ln.removeFromLeft (20);                 // voyant
-        row.pluginBtn.setBounds (ln);
-        left.removeFromTop (9);
-        if (&row == &rows[0] && synthOn)
-        {
-            auto mr = left.removeFromTop (62).withTrimmedLeft (20);
-            const int w = mr.getWidth() / 4;
-            for (auto& m : macros) m->setBounds (mr.removeFromLeft (w));
-            left.removeFromTop (6);
-        }
+        // La liste du rack prend la place qu'il lui faut, le reste va aux pistes / MIDI (défile au-delà)
+        const int reservedBelow = 60 + 16 + 40 + 150;
+        const int avail = juce::jmax (120, left.getHeight() - reservedBelow);
+        rackView.setBounds (left.removeFromTop (juce::jmin (avail, juce::jmax (120, rackContent.getHeight()))));
+        layoutRack();
     }
+    left.removeFromTop (10);
     scanBtn.setBounds (left.removeFromTop (30));
     left.removeFromTop (5);
     scanBarArea = left.removeFromTop (5);
     left.removeFromTop (2);
     scanLbl.setBounds (left.removeFromTop (18));
-    left.removeFromTop (24);
+    left.removeFromTop (12);
     auto tabs = left.removeFromTop (30);
     tabTracks.setBounds (tabs.removeFromLeft (tabs.getWidth() / 2 - 3));
     tabs.removeFromLeft (6);
@@ -782,38 +788,40 @@ void LocalHeartEditor::refresh()
     loopBox.setSelectedId ((int) proc.getTrack().loopBeats, juce::dontSendNotification);
     loopBtn->setToggleState (proc.isRegionOn(), juce::dontSendNotification);
 
-    const bool synthNow = proc.isSynthActive();
-    if (synthNow != synthOn) { synthOn = synthNow; for (auto& m : macros) m->setVisible (synthOn); chromeDirty = true; resized(); }
+    synthOn = proc.isSynthActive();
     lh::mod::Patch synthPatch;
     if (synthOn) { synthPatch = proc.getPatch(); for (auto& m : macros) m->setPatch (synthPatch); }
 
     auto& t = proc.getTrack();
     bool anyMissing = false;
+    int instNo = 0, fxNo = 0;
     for (int i = 0; i < lh::kNumSlots; ++i)
     {
-        auto& row = rows[(size_t) i];
         auto& slot = t.slots[(size_t) i];
+        if (! slot.used) continue;
+        auto& row = rows[(size_t) i];
         auto st = proc.getSlotStatus (i);
-        juce::String txt = slot.used ? slot.pluginName() : (i == 0 ? u8 ("+ Instrument") : u8 ("+ Effet"));
+        row.label.setText (slot.isInstrument() ? "INSTRUMENT " + juce::String (++instNo) : "EFFET " + juce::String (++fxNo), juce::dontSendNotification);
         juce::String hint;
-        if (i == 0 && synthOn)
-        {
-            txt = "localHeart Synth" + (synthPatch.presetName.isNotEmpty() ? juce::String (" - ") + synthPatch.presetName : juce::String());
-            hint = u8 ("synth\xc3\xa9 int\xc3\xa9gr\xc3\xa9");
-        }
         if (st == LocalHeartProcessor::SlotStatus::missing) { hint = "pas chez toi"; anyMissing = true; }
-        else if (i == 0 && ! slot.used && ! synthOn) hint = u8 ("piano int\xc3\xa9gr\xc3\xa9");
-        else if (slot.used && slot.by.isNotEmpty() && slot.by != s.getMyId() && s.nameFor (slot.by).isNotEmpty())
-            hint = "par " + s.nameFor (slot.by);
-
-        row.pluginBtn.setButtonText (txt);
-        row.pluginBtn.setColour (juce::TextButton::textColourOffId,
-                                 st == LocalHeartProcessor::SlotStatus::missing ? warn : slot.used ? text : dim);
+        else if (slot.by.isNotEmpty() && slot.by != s.getMyId() && s.nameFor (slot.by).isNotEmpty()) hint = "par " + s.nameFor (slot.by);
+        row.pluginBtn.setButtonText (slot.pluginName());
+        row.pluginBtn.setColour (juce::TextButton::textColourOffId, st == LocalHeartProcessor::SlotStatus::missing ? warn : text);
         row.hint.setText (hint, juce::dontSendNotification);
         row.hint.setColour (juce::Label::textColourId, st == LocalHeartProcessor::SlotStatus::missing ? warn : accent());
-        row.editBtn.setEnabled (st == LocalHeartProcessor::SlotStatus::local || (i == 0 && synthOn));
-        row.removeBtn.setEnabled (slot.used);
+        row.editBtn.setEnabled (st == LocalHeartProcessor::SlotStatus::local);
     }
+    builtinBtn.setButtonText (synthOn ? "localHeart Synth" + (synthPatch.presetName.isNotEmpty() ? juce::String (" - ") + synthPatch.presetName : juce::String())
+                                      : u8 ("Piano int\xc3\xa9gr\xc3\xa9"));
+    builtinHint.setText (synthOn ? (t.hasInstrument() ? u8 ("en couche") : u8 ("synth\xc3\xa9 int\xc3\xa9gr\xc3\xa9")) : u8 ("par d\xc3\xa9" "faut"), juce::dontSendNotification);
+    builtinHint.setColour (juce::Label::textColourId, accent());
+
+    // Mise en page du rack seulement si la liste a changé
+    juce::String rackSig (synthOn ? "S" : "-");
+    for (int i = 0; i < lh::kNumSlots; ++i)
+        if (t.slots[(size_t) i].used) rackSig << i << (t.slots[(size_t) i].isInstrument() ? "i" : "f");
+    if (rackSig != rackLayoutSig) { rackLayoutSig = rackSig; resized(); chromeDirty = true; }
+    rackContent.repaint();
 
     juce::String status;
     juce::Colour statusCol = dim;
@@ -888,7 +896,7 @@ void LocalHeartEditor::timerCallback()
     if (++ticks % 15 == 0) refresh();
 }
 
-void LocalHeartEditor::showPluginMenu (int slot)
+void LocalHeartEditor::showRackMenu (bool instrument, int replaceSlot, juce::Component* target)
 {
     auto types = proc.getLibrary().getTypes();
     juce::PopupMenu menu;
@@ -897,23 +905,26 @@ void LocalHeartEditor::showPluginMenu (int slot)
 
     for (auto& d : types)
     {
-        if ((slot == 0) != d.isInstrument) continue;
+        if (instrument != d.isInstrument) continue;
         flat.add (d);
         byMaker[d.manufacturerName.isNotEmpty() ? d.manufacturerName : juce::String ("Autres")]
             .addItem (flat.size(), d.name + "   " + d.pluginFormatName);
     }
 
-    if (slot == 0)
+    if (instrument)
     {
         menu.addSectionHeader ("localHeart");
-        menu.addItem (9001, u8 ("Piano int\xc3\xa9gr\xc3\xa9"));
+        menu.addItem (9001, u8 ("Piano int\xc3\xa9gr\xc3\xa9 (couper le synth\xc3\xa9)"));
         juce::PopupMenu synthMenu;
         auto names = lh::mod::Patch::presetNames();
         for (int i = 0; i < names.size(); ++i) synthMenu.addItem (9101 + i, names[i]);
         menu.addSubMenu (u8 ("Synth\xc3\xa9 localHeart"), synthMenu);
         menu.addSeparator();
-        menu.addSectionHeader ("Plugins");
+        menu.addSectionHeader (replaceSlot >= 0 ? "Remplacer par" : "Ajouter un instrument");
     }
+    else
+        menu.addSectionHeader (replaceSlot >= 0 ? "Remplacer par" : u8 ("Ajouter un effet (\xc3\xa0 la fin)"));
+
     if (flat.isEmpty())
         menu.addItem (-1, u8 ("Aucun plugin : clique sur \xc2\xab Scanner les nouveaux plugins \xc2\xbb"), false);
     else
@@ -922,14 +933,120 @@ void LocalHeartEditor::showPluginMenu (int slot)
 
     proc.getSession().setPresence (u8 ("Choisit un plugin \xc2\xb7 ") + proc.getTrackId(), proc.getTrackId(), false, 0, 0);
 
-    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&rows[(size_t) slot].pluginBtn),
-                        [this, slot, flat] (int result)
+    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (target),
+                        [this, replaceSlot, flat] (int result)
     {
         if (result == 9001) proc.useBuiltinPiano();
         else if (result >= 9101 && result < 9200) proc.useSynthPreset (result - 9101);
         else if (result > 0 && result <= flat.size())
-            proc.loadPlugin (slot, flat[result - 1]);
+        {
+            if (replaceSlot >= 0) proc.loadPlugin (replaceSlot, flat[result - 1]);
+            else proc.addPlugin (flat[result - 1]);
+        }
     });
+}
+
+void LocalHeartEditor::layoutRack()
+{
+    auto& t = proc.getTrack();
+    const int W = juce::jmax (100, rackView.getWidth() - rackView.getScrollBarThickness() - 2);
+    int y = 0;
+    auto rowAt = [&] (juce::Component& label, juce::Component& hint, juce::Component& main, juce::Component* open, juce::Component* remove)
+    {
+        label.setBounds (0, y, W - 130, 15);
+        hint.setBounds (W - 130, y, 130, 15);
+        y += 17;
+        juce::Rectangle<int> ln (0, y, W, 30);
+        if (remove != nullptr) { remove->setBounds (ln.removeFromRight (30)); ln.removeFromRight (4); }
+        if (open != nullptr)   { open->setBounds (ln.removeFromRight (62)); ln.removeFromRight (4); }
+        ln.removeFromLeft (18);   // voyant
+        main.setBounds (ln);
+        y += 36;
+    };
+
+    instTitle.setBounds (0, y, W - 112, 24);
+    addInstBtn.setBounds (W - 110, y, 110, 24);
+    y += 30;
+
+    // Son intégré : synthé (avec potards rapides) ou piano quand aucun instrument
+    const bool showBuiltin = synthOn || ! t.hasInstrument();
+    builtinBtn.setVisible (showBuiltin);
+    builtinHint.setVisible (showBuiltin);
+    builtinOpen.setVisible (showBuiltin && synthOn);
+    builtinRemove.setVisible (showBuiltin && synthOn);
+    for (auto& m : macros) m->setVisible (synthOn);
+    if (showBuiltin)
+    {
+        builtinHint.setBounds (W - 130, y, 130, 15);
+        y += 17;
+        juce::Rectangle<int> ln (0, y, W, 30);
+        if (synthOn) { builtinRemove.setBounds (ln.removeFromRight (30)); ln.removeFromRight (4); builtinOpen.setBounds (ln.removeFromRight (62)); ln.removeFromRight (4); }
+        ln.removeFromLeft (18);
+        builtinBtn.setBounds (ln);
+        y += 36;
+        if (synthOn)
+        {
+            juce::Rectangle<int> mr (18, y, W - 18, 58);
+            const int w = mr.getWidth() / 4;
+            for (auto& m : macros) m->setBounds (mr.removeFromLeft (w));
+            y += 64;
+        }
+    }
+
+    for (auto& r : rows)
+        for (auto* c : std::initializer_list<juce::Component*> { &r.label, &r.hint, &r.pluginBtn, &r.editBtn, &r.removeBtn })
+            c->setVisible (false);
+
+    for (int pass = 0; pass < 2; ++pass)   // 0 : instruments, 1 : effets
+    {
+        if (pass == 1)
+        {
+            y += 6;
+            fxTitle.setBounds (0, y, W - 112, 24);
+            addFxBtn.setBounds (W - 110, y, 110, 24);
+            y += 30;
+            noFxArea = {};
+        }
+        bool any = false;
+        for (int i = 0; i < lh::kNumSlots; ++i)
+        {
+            auto& slot = t.slots[(size_t) i];
+            if (! slot.used || slot.isInstrument() != (pass == 0)) continue;
+            auto& r = rows[(size_t) i];
+            for (auto* c : std::initializer_list<juce::Component*> { &r.label, &r.hint, &r.pluginBtn, &r.editBtn, &r.removeBtn })
+                c->setVisible (true);
+            any = true;
+            rowAt (r.label, r.hint, r.pluginBtn, &r.editBtn, &r.removeBtn);
+        }
+        if (pass == 1 && ! any)
+        {
+            noFxArea = { 0, y, W, 24 };
+            y += 28;
+        }
+    }
+    rackContent.setSize (W, y + 4);
+}
+
+void LocalHeartEditor::paintRackContent (juce::Graphics& g)
+{
+    auto& t = proc.getTrack();
+    // Voyants : vert = joue ici, orange = plugin absent (son reçu d'un autre)
+    auto ledFor = [&] (juce::Component& btn, juce::Colour c, bool on)
+    {
+        if (! btn.isVisible()) return;
+        led (g, { (float) btn.getX() - 10.0f, (float) btn.getBounds().getCentreY() }, 4.0f, c, on);
+    };
+    ledFor (builtinBtn, ledGreen, true);
+    for (int i = 0; i < lh::kNumSlots; ++i)
+        if (t.slots[(size_t) i].used)
+            ledFor (rows[(size_t) i].pluginBtn, proc.getSlotStatus (i) == LocalHeartProcessor::SlotStatus::missing ? ledOrange : ledGreen, true);
+
+    if (! noFxArea.isEmpty())
+    {
+        g.setColour (faint);
+        g.setFont (font (11.0f));
+        g.drawText (u8 ("Aucun effet \xe2\x80\x94 \xc2\xab + Effet \xc2\xbb pour en ajouter"), noFxArea, juce::Justification::centredLeft);
+    }
 }
 
 void LocalHeartEditor::showServerSettings()

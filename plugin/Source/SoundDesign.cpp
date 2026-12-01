@@ -1074,8 +1074,9 @@ void SoundDesignPage::paint (juce::Graphics& g)
         glowPath (g, br, phosDim, 1.2f);
         glowText (g, stats[i], box.reduced (8.0f, 0.0f), pipValue (22.0f), juce::Justification::centredLeft);
     }
-    const bool pluginLoaded = proc.getTrack().slots[0].used;
-    const juce::String state = pluginLoaded ? juce::String::fromUTF8 ("INSTRUMENT CHARG\xc3\x89 DANS LE RACK : PATCH IGNOR\xc3\x89")
+    const bool pluginLoaded = false;
+    const juce::String state = patch.active && proc.getTrack().hasInstrument()
+                                 ? juce::String::fromUTF8 ("SYNTH\xc3\x89 ACTIF  +  INSTRUMENTS DU RACK EN COUCHE")
                              : patch.active ? juce::String::fromUTF8 ("SYNTH\xc3\x89 ACTIF") + (patch.presetName.isNotEmpty() ? "  -  " + patch.presetName.toUpperCase() : juce::String())
                                             : juce::String::fromUTF8 ("SYNTH\xc3\x89 COUP\xc3\x89  -  PIANO INT\xc3\x89GR\xc3\x89");
     glowText (g, state, { h.getRight() - 3 * (statW + 10.0f), h.getY() + 38.0f, 3 * (statW + 10.0f) - 10.0f, 18.0f }, pipFont (12.0f),

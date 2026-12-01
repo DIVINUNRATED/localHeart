@@ -47,8 +47,11 @@ juce::var Track::toVar() const
     o->setProperty ("notes", juce::var (notesObj));
 
     juce::Array<juce::var> slotArr;
-    for (auto& s : slots)
+    int lastUsed = -1;
+    for (int i = 0; i < kNumSlots; ++i) if (slots[(size_t) i].used) lastUsed = i;
+    for (int i = 0; i <= lastUsed; ++i)   // on n'envoie pas les emplacements vides de la fin
     {
+        auto& s = slots[(size_t) i];
         if (! s.used) { slotArr.add (juce::var()); continue; }
         auto* so = new juce::DynamicObject();
         so->setProperty ("plugin", s.plugin);

@@ -12,7 +12,7 @@ const { WebSocketServer } = require('ws');
 
 const PORT = parseInt(process.argv[2] || process.env.PORT || '8787', 10);
 const DATA_DIR = path.join(__dirname, 'data');
-const SLOT_COUNT = 5; // slot 0 = instrument, 1..4 = effets
+const SLOT_COUNT = 64; // rack : instruments (en parallèle) + effets (en série)
 
 fs.mkdirSync(DATA_DIR, { recursive: true });
 
@@ -72,7 +72,7 @@ function log(...a) { console.log(new Date().toISOString().slice(11, 19), ...a); 
 
 function ensureTrack(room, id) {
   if (!room.tracks[id]) {
-    room.tracks[id] = { id, loopBeats: 16, notes: {}, slots: new Array(SLOT_COUNT).fill(null) };
+    room.tracks[id] = { id, loopBeats: 16, notes: {}, slots: [] };
   }
   return room.tracks[id];
 }
@@ -132,6 +132,7 @@ function applyOp(room, op, fromId) {
     case 'slot_set': {
       const i = op.idx | 0;
       if (i < 0 || i >= SLOT_COUNT) return null;
+      while (tr.slots.length <= i) tr.slots.push(null);
       tr.slots[i] = op.plugin ? { plugin: op.plugin, state: op.state || null, params: {}, by: fromId } : null;
       break;
     }

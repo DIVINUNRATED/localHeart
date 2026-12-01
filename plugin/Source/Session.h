@@ -7,7 +7,7 @@
 
 namespace lh
 {
-constexpr int kNumSlots = 5; // slot 0 = instrument, 1..4 = effets
+constexpr int kNumSlots = 64; // rack : autant d'instruments (en parallèle) et d'effets (en série) qu'on veut, jusqu'à 64
 
 //==============================================================================
 // Modèle partagé d'un salon
@@ -36,6 +36,7 @@ struct Slot
     juce::String by;
 
     juce::String pluginName() const { return used ? plugin.getProperty ("name", "?").toString() : juce::String(); }
+    bool isInstrument() const       { return used && (bool) plugin.getProperty ("instrument", false); }
 };
 
 struct Track
@@ -45,6 +46,18 @@ struct Track
     std::map<juce::String, Note> notes;
     std::array<Slot, kNumSlots> slots;
     juce::String patch;            // patch du rack modulaire (JSON), vide = pas de patch
+
+    bool hasInstrument() const     { for (auto& s : slots) if (s.isInstrument()) return true; return false; }
+    juce::String firstInstrumentName() const { for (auto& s : slots) if (s.isInstrument()) return s.pluginName(); return {}; }
+    /** Emplacement pour un nouveau plugin : après le dernier utilisé (l'ordre des effets compte) */
+    int nextFreeSlot() const
+    {
+        int last = -1;
+        for (int i = 0; i < kNumSlots; ++i) if (slots[(size_t) i].used) last = i;
+        if (last + 1 < kNumSlots) return last + 1;
+        for (int i = 0; i < kNumSlots; ++i) if (! slots[(size_t) i].used) return i;
+        return -1;
+    }
     float chVol = 1.0f, chPan = 0.0f, chPitch = 0.0f;   // contrôles de la piste (volume, pan, transposition)
 
     juce::var toVar() const;

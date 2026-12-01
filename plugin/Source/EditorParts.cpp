@@ -303,7 +303,7 @@ void TracksPanel::changeListenerCallback (juce::ChangeBroadcaster*)
     for (auto& n : names())
     {
         auto* t = s.getTrack (n);
-        sig << "|" << n << (t != nullptr && t->slots[0].used ? t->slots[0].pluginName() : juce::String());
+        sig << "|" << n << (t != nullptr ? t->firstInstrumentName() + t->patch.substring (0, 20) : juce::String());
     }
     for (auto& [id, u] : s.getUsers()) sig << "#" << id << u.track;
     if (sig == lastSig) return;
@@ -364,8 +364,9 @@ void TracksPanel::paint (juce::Graphics& g)
         g.drawFittedText (n[i], cell.withY (cell.getY() + 46).withHeight (14), juce::Justification::centred, 1, 0.7f);
         g.setColour (dim);
         g.setFont (font (9.5f));
-        juce::String sub = t != nullptr && t->slots[0].used ? t->slots[0].pluginName()
-                         : t != nullptr && t->patch.isNotEmpty() && lh::mod::Patch::fromJson (t->patch).active ? juce::String ("localHeart Synth")
+        const bool synth = t != nullptr && t->patch.isNotEmpty() && lh::mod::Patch::fromJson (t->patch).active;
+        juce::String sub = t != nullptr && t->hasInstrument() ? t->firstInstrumentName() + (synth ? " + Synth" : "")
+                         : synth ? juce::String ("localHeart Synth")
                          : u8 ("piano int\xc3\xa9gr\xc3\xa9");
         g.drawFittedText (sub, cell.withY (cell.getY() + 60).withHeight (12), juce::Justification::centred, 1, 0.7f);
 

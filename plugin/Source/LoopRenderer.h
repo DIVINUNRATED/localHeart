@@ -16,7 +16,7 @@ class LoopRenderer
 {
 public:
     struct Request { juce::String forUser; double bpm = 120.0, sampleRate = 48000.0; };
-    struct SlotSpec { juce::PluginDescription desc; juce::MemoryBlock state; };
+    struct SlotSpec { juce::PluginDescription desc; juce::MemoryBlock state; bool instrument = false; };
     using Done = std::function<void (const Request&, juce::AudioBuffer<float>&, double loopBeats, const juce::String& error)>;
 
     explicit LoopRenderer (PluginLibrary& lib);

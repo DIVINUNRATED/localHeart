@@ -8,6 +8,7 @@ class WingsButton : public juce::Component, public juce::SettableTooltipClient, 
 {
 public:
     WingsButton();
+    void setTint (juce::Colour);              // version phosphore (page Sound Design)
     void paint (juce::Graphics&) override;
     void mouseEnter (const juce::MouseEvent&) override;
     void mouseExit (const juce::MouseEvent&) override;
@@ -18,10 +19,32 @@ private:
     juce::Image wings;
     float t = 0.0f, amount = 0.0f;
     bool hover = false;
+    juce::Colour glow { juce::Colours::white };
 };
 
 //==============================================================================
-// Le rack : modules, potards, prises et câbles
+// Gros bouton rond ambré du boîtier (façon Pip-Boy), étiquette gravée au-dessus
+class AmberButton : public juce::Button
+{
+public:
+    AmberButton (const juce::String& label, const juce::String& tooltip);
+    void paintButton (juce::Graphics&, bool over, bool down) override;
+    bool lit = true;          // éteint = bouton « off » (ex. synthé coupé)
+};
+
+//==============================================================================
+// Cadran à aiguille : niveau de sortie du synthé
+class OutputGauge : public juce::Component
+{
+public:
+    void paint (juce::Graphics&) override;
+    void setLevel (float);
+private:
+    float level = 0.0f, shown = 0.0f;
+};
+
+//==============================================================================
+// Le rack : modules, potards, prises et câbles, sur l'écran à phosphore
 class ModularCanvas : public juce::Component
 {
 public:
@@ -53,7 +76,7 @@ private:
     int moduleAt (juce::Point<float>) const;
     int moduleIndex (const juce::String& id) const;
     void paintModule (juce::Graphics&, int i);
-    void paintKnob (juce::Graphics&, juce::Rectangle<float>, const lh::mod::ParamDef&, float value, juce::Colour accent);
+    void paintKnob (juce::Graphics&, juce::Rectangle<float>, const lh::mod::ParamDef&, float value, bool hot);
     void paintJack (juce::Graphics&, juce::Point<float>, bool output, bool connected);
     void paintCable (juce::Graphics&, juce::Point<float> a, juce::Point<float> b, juce::Colour, bool ghost = false);
     juce::String valueText (const lh::mod::ParamDef&, float) const;
@@ -65,7 +88,7 @@ private:
     lh::mod::Patch& patch;
 
     enum class Drag { none, knob, module, cable, pan } drag = Drag::none;
-    KnobHit dragKnob;
+    KnobHit dragKnob, hoverKnob;
     float dragStartNorm = 0.0f;
     int dragModule = -1;
     juce::Point<float> dragOffset;
@@ -73,7 +96,6 @@ private:
     juce::Point<float> cableEnd;
     int cableColour = 0;
     juce::Point<int> panStartView, panStartMouse;
-    juce::Point<float> hover;
 };
 
 //==============================================================================
@@ -83,6 +105,7 @@ public:
     explicit SoundDesignPage (LocalHeartProcessor&);
     ~SoundDesignPage() override;
     void paint (juce::Graphics&) override;
+    void paintOverChildren (juce::Graphics&) override;
     void resized() override;
     void open();
     std::function<void()> onClose;
@@ -92,14 +115,16 @@ private:
     void changeListenerCallback (juce::ChangeBroadcaster*) override;
     void commit (bool structural);
     void showAddMenu();
+    void showPresetMenu();
 
     LocalHeartProcessor& proc;
     lh::mod::Patch patch;
     ModularCanvas canvas;
     juce::Viewport viewport;
     WingsButton wings;
-    juce::TextButton backBtn, addBtn, defaultBtn, clearBtn;
-    juce::Rectangle<int> activeArea, lcdArea;
+    OutputGauge gauge;
+    AmberButton addBtn, presetBtn, defaultBtn, clearBtn, activeBtn, backBtn;
+    juce::Rectangle<int> screen, headerArea, footerArea, buttonBar;
+    juce::Image casing;
     bool remoteDirty = false;
-    void mouseDown (const juce::MouseEvent&) override;
 };

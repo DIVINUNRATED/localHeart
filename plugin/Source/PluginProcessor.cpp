@@ -449,6 +449,35 @@ void LocalHeartProcessor::setPatch (const lh::mod::Patch& p)
     if (structural) flushPatch();         // câble / module : envoyé tout de suite ; boutons : regroupés
 }
 
+bool LocalHeartProcessor::isSynthActive()
+{
+    auto& t = getTrack();
+    if (t.slots[0].used) return false;
+    if (patchToSend.isNotEmpty()) return lh::mod::Patch::fromJson (patchToSend).active;
+    return t.patch.isNotEmpty() && lh::mod::Patch::fromJson (t.patch).active;
+}
+
+void LocalHeartProcessor::useSynthPreset (int index)
+{
+    if (getTrack().slots[0].used) removePlugin (0);
+    setPatch (lh::mod::Patch::makePreset (index));
+    flushPatch();
+    sendChangeMessage();
+}
+
+void LocalHeartProcessor::useBuiltinPiano()
+{
+    if (getTrack().slots[0].used) removePlugin (0);
+    if (hasPatch())
+    {
+        auto p = getPatch();
+        p.active = false;
+        setPatch (p);
+        flushPatch();
+    }
+    sendChangeMessage();
+}
+
 void LocalHeartProcessor::flushPatch()
 {
     if (patchToSend.isEmpty()) return;

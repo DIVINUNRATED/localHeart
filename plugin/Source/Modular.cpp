@@ -106,6 +106,7 @@ juce::String Patch::toJson() const
 {
     auto* o = new juce::DynamicObject();
     o->setProperty ("active", active);
+    if (presetName.isNotEmpty()) o->setProperty ("preset", presetName);
     juce::Array<juce::var> mods;
     for (auto& m : modules)
     {
@@ -141,6 +142,7 @@ Patch Patch::fromJson (const juce::String& json)
     auto v = juce::JSON::parse (json);
     if (! v.isObject()) return p;
     p.active = (bool) v.getProperty ("active", true);
+    p.presetName = v.getProperty ("preset", "").toString();
     if (auto* mods = v.getProperty ("modules", juce::var()).getArray())
         for (auto& mv : *mods)
         {
@@ -210,6 +212,49 @@ Patch Patch::makeDefault()
     link (rev, 0, out, 0, 1);
     link (rev, 1, out, 1, 1);
     link (vca, 0, scope, 0, 2);
+    return p;
+}
+
+juce::StringArray Patch::presetNames()
+{
+    return { juce::String::fromUTF8 ("D\xc3\xa9part"), "Basse", "Pad", "Lead", "Pluck" };
+}
+
+Patch Patch::makePreset (int index)
+{
+    auto p = makeDefault();
+    auto set = [&] (const char* id, int i, float v) { if (auto* m = p.find (id)) m->params[(size_t) i] = v; };
+    switch (index)
+    {
+        case 1: // Basse : grave, filtre fermé, sec
+            set ("vco1", 0, -12.0f); set ("vco2", 0, -24.0f); set ("vco2", 4, 0.6f);
+            set ("vcf1", 0, 320.0f); set ("vcf1", 1, 0.55f); set ("vcf1", 3, 0.6f);
+            set ("env1", 0, 0.002f); set ("env1", 1, 0.3f); set ("env1", 2, 0.25f); set ("env1", 3, 0.12f);
+            set ("lfo1", 2, 0.0f); set ("delay1", 2, 0.0f); set ("reverb1", 2, 0.08f);
+            set ("drive1", 0, 4.0f);
+            break;
+        case 2: // Pad : lent, large, plein d'espace
+            set ("vco1", 2, 2.0f); set ("vco2", 0, 0.0f); set ("vco2", 1, 9.0f); set ("vco2", 2, 2.0f); set ("vco2", 4, 0.7f);
+            set ("vcf1", 0, 2400.0f); set ("vcf1", 1, 0.2f); set ("vcf1", 3, 0.25f);
+            set ("env1", 0, 0.9f); set ("env1", 1, 1.5f); set ("env1", 2, 0.8f); set ("env1", 3, 2.8f);
+            set ("lfo1", 0, 0.15f); set ("lfo1", 2, 0.35f);
+            set ("delay1", 0, 0.5f); set ("delay1", 2, 0.3f); set ("reverb1", 0, 0.85f); set ("reverb1", 2, 0.6f);
+            break;
+        case 3: // Lead : glide, brillant
+            set ("keys1", 0, 0.06f); set ("vco1", 2, 2.0f); set ("vco2", 0, 0.0f); set ("vco2", 1, 7.0f); set ("vco2", 2, 2.0f);
+            set ("vcf1", 0, 3200.0f); set ("vcf1", 1, 0.35f); set ("vcf1", 3, 0.35f);
+            set ("env1", 0, 0.004f); set ("env1", 1, 0.4f); set ("env1", 2, 0.7f); set ("env1", 3, 0.3f);
+            set ("lfo1", 2, 0.05f); set ("delay1", 0, 0.28f); set ("delay1", 2, 0.25f); set ("reverb1", 2, 0.25f);
+            break;
+        case 4: // Pluck : court, percussif
+            set ("vco1", 2, 2.4f); set ("vco2", 0, 12.0f); set ("vco2", 2, 1.0f); set ("vco2", 4, 0.3f);
+            set ("vcf1", 0, 700.0f); set ("vcf1", 1, 0.4f); set ("vcf1", 3, 0.9f);
+            set ("env1", 0, 0.001f); set ("env1", 1, 0.22f); set ("env1", 2, 0.0f); set ("env1", 3, 0.25f);
+            set ("lfo1", 2, 0.0f); set ("delay1", 0, 0.19f); set ("delay1", 2, 0.22f); set ("reverb1", 2, 0.35f);
+            break;
+        default: break;
+    }
+    p.presetName = presetNames()[juce::jlimit (0, 4, index)];
     return p;
 }
 

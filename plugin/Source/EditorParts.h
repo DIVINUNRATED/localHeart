@@ -81,7 +81,7 @@ private:
     int cellAt (juce::Point<int>) const;
     juce::String lastSig;
     juce::Rectangle<int> cellBounds (int i) const;
-    static constexpr int rowH = 40, cols = 3, cellH = 86;
+    static constexpr int rowH = 40, cols = 3, cellH = 74;
 };
 
 //==============================================================================
@@ -133,4 +133,27 @@ private:
     std::function<void (bool)> setToolbarEdit;
     bool toolbarEditing;
     juce::Rectangle<int> swatchArea;
+};
+
+//==============================================================================
+// Potard rapide du synthé localHeart (dans le rack, sans ouvrir le Sound Design)
+class MacroKnob : public juce::Component, public juce::SettableTooltipClient
+{
+public:
+    MacroKnob (LocalHeartProcessor&, juce::String label, lh::mod::Type moduleType, int paramIndex);
+    void paint (juce::Graphics&) override;
+    void mouseDown (const juce::MouseEvent&) override;
+    void mouseDrag (const juce::MouseEvent&) override;
+    void mouseDoubleClick (const juce::MouseEvent&) override;
+    void setPatch (const lh::mod::Patch& p) { patch = p; repaint(); }
+private:
+    lh::mod::ModuleState* target();
+    float norm (float v) const;
+    float denorm (float n) const;
+    LocalHeartProcessor& proc;
+    juce::String label;
+    lh::mod::Type type;
+    int param;
+    lh::mod::Patch patch;
+    float startNorm = 0.0f;
 };

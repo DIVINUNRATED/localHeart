@@ -61,6 +61,10 @@ struct Patch
     juce::String toJson() const;
     static Patch fromJson (const juce::String&);
     static Patch makeDefault();
+    /** Presets prêts à jouer : 0 Départ, 1 Basse, 2 Pad, 3 Lead, 4 Pluck */
+    static Patch makePreset (int index);
+    static juce::StringArray presetNames();
+    juce::String presetName;
     ModuleState* find (const juce::String& id);
     const ModuleState* find (const juce::String& id) const;
     juce::String structureKey() const;      // change quand on ajoute/retire un module ou un câble

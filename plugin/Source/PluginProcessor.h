@@ -80,6 +80,11 @@ public:
     void setPatch (const lh::mod::Patch&);
     lh::mod::Engine& getModular()            { return modular; }
     bool hasPatch()                          { return getTrack().patch.isNotEmpty(); }
+    /** Le synthé localHeart joue-t-il sur cette piste ? (pas de plugin instrument + patch actif) */
+    bool isSynthActive();
+    /** Choisir le synthé (preset) ou le piano intégré comme instrument, sans passer par le Sound Design */
+    void useSynthPreset (int presetIndex);
+    void useBuiltinPiano();
 
     /** Fait entendre une note tout de suite (quand on la pose ou qu'on clique sur le clavier). */
     void auditionNote (int pitch, int velocity = 100);

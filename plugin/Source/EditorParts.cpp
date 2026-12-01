@@ -356,16 +356,18 @@ void TracksPanel::paint (juce::Graphics& g)
         auto* t = s.getTrack (n[i]);
 
         // Pad rond, allumé si c'est la piste en cours
-        auto padArea = cell.withHeight (52).withSizeKeepingCentre (46, 46).translated (0, 4).toFloat();
+        auto padArea = cell.withHeight (44).withSizeKeepingCentre (40, 40).translated (0, 2).toFloat();
         roundPad (g, padArea, padColour (i), current, i == hoverRow, false);
 
         g.setColour (current ? text : text.withAlpha (0.8f));
         g.setFont (caps (12.0f));
-        g.drawFittedText (n[i], cell.withY (cell.getY() + 54).withHeight (14), juce::Justification::centred, 1, 0.7f);
+        g.drawFittedText (n[i], cell.withY (cell.getY() + 46).withHeight (14), juce::Justification::centred, 1, 0.7f);
         g.setColour (dim);
         g.setFont (font (9.5f));
-        juce::String sub = t != nullptr && t->slots[0].used ? t->slots[0].pluginName() : u8 ("piano int\xc3\xa9gr\xc3\xa9");
-        g.drawFittedText (sub, cell.withY (cell.getY() + 68).withHeight (12), juce::Justification::centred, 1, 0.7f);
+        juce::String sub = t != nullptr && t->slots[0].used ? t->slots[0].pluginName()
+                         : t != nullptr && t->patch.isNotEmpty() && lh::mod::Patch::fromJson (t->patch).active ? juce::String ("localHeart Synth")
+                         : u8 ("piano int\xc3\xa9gr\xc3\xa9");
+        g.drawFittedText (sub, cell.withY (cell.getY() + 60).withHeight (12), juce::Justification::centred, 1, 0.7f);
 
         // LED des participants présents sur la piste
         int count = 0;
@@ -665,6 +667,96 @@ void CustomizePanel::mouseDown (const juce::MouseEvent& e)
     if (juce::isPositiveAndBelow (i, numAccents))
     {
         ui->set ("accent", i);
+        repaint();
+    }
+}
+
+//==============================================================================
+MacroKnob::MacroKnob (LocalHeartProcessor& p, juce::String l, lh::mod::Type t, int pi)
+    : proc (p), label (std::move (l)), type (t), param (pi)
+{
+    setMouseCursor (juce::MouseCursor::UpDownResizeCursor);
+    setTooltip (label + juce::String::fromUTF8 (" du synth\xc3\xa9 (glisser haut/bas, double-clic = d\xc3\xa9" "faut)"));
+}
+
+lh::mod::ModuleState* MacroKnob::target()
+{
+    for (auto& m : patch.modules) if (m.type == type) return &m;
+    return nullptr;
+}
+
+float MacroKnob::norm (float v) const
+{
+    auto& d = lh::mod::defOf (type).params[(size_t) param];
+    return d.log ? std::log (v / d.min) / std::log (d.max / d.min) : (v - d.min) / (d.max - d.min);
+}
+
+float MacroKnob::denorm (float n) const
+{
+    auto& d = lh::mod::defOf (type).params[(size_t) param];
+    n = juce::jlimit (0.0f, 1.0f, n);
+    return d.log ? d.min * std::pow (d.max / d.min, n) : d.min + n * (d.max - d.min);
+}
+
+void MacroKnob::paint (juce::Graphics& g)
+{
+    auto b = getLocalBounds().toFloat();
+    auto* m = target();
+    const float v = m != nullptr ? m->params[(size_t) param] : 0.0f;
+    const float n = m != nullptr ? norm (v) : 0.0f;
+
+    g.setColour (dim);
+    g.setFont (caps (10.0f));
+    g.drawText (label, b.removeFromTop (13.0f), juce::Justification::centred);
+    const float d = juce::jmin (b.getWidth(), b.getHeight() - 12.0f) - 4.0f;
+    auto k = juce::Rectangle<float> (d, d).withCentre ({ b.getCentreX(), b.getY() + d * 0.5f + 2.0f });
+    const float a0 = juce::MathConstants<float>::pi * -0.75f, a1 = juce::MathConstants<float>::pi * 0.75f, a = a0 + (a1 - a0) * n;
+
+    recess (g, k, d * 0.5f);
+    juce::Path arc;
+    arc.addCentredArc (k.getCentreX(), k.getCentreY(), d * 0.5f - 3.0f, d * 0.5f - 3.0f, 0.0f, a0, a, true);
+    g.setColour (accent());
+    g.strokePath (arc, juce::PathStrokeType (2.6f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+    auto cap = k.reduced (d * 0.24f);
+    juce::ColourGradient cg (juce::Colour (0xff4a515c), cap.getX(), cap.getY(), juce::Colour (0xff1d2025), cap.getX(), cap.getBottom(), false);
+    g.setGradientFill (cg);
+    g.fillEllipse (cap);
+    g.setColour (text);
+    g.drawLine (k.getCentreX() + std::sin (a) * d * 0.1f, k.getCentreY() - std::cos (a) * d * 0.1f,
+                k.getCentreX() + std::sin (a) * d * 0.3f, k.getCentreY() - std::cos (a) * d * 0.3f, 2.0f);
+
+    juce::String val;
+    auto& pd = lh::mod::defOf (type).params[(size_t) param];
+    if (juce::String (pd.unit) == "Hz") val = v >= 1000.0f ? juce::String (v / 1000.0f, 1) + "k" : juce::String ((int) v);
+    else if (juce::String (pd.unit) == "s") val = v < 1.0f ? juce::String ((int) (v * 1000.0f)) + "ms" : juce::String (v, 2) + "s";
+    else val = juce::String ((int) std::round (n * 100.0f)) + "%";
+    g.setColour (text);
+    g.setFont (font (10.5f, 600));
+    g.drawText (m != nullptr ? val : juce::String ("-"), b.withTop (k.getBottom() + 1.0f), juce::Justification::centredTop);
+}
+
+void MacroKnob::mouseDown (const juce::MouseEvent&)
+{
+    patch = proc.getPatch();
+    if (auto* m = target()) startNorm = norm (m->params[(size_t) param]);
+}
+
+void MacroKnob::mouseDrag (const juce::MouseEvent& e)
+{
+    auto* m = target();
+    if (m == nullptr) return;
+    m->params[(size_t) param] = denorm (startNorm - e.getDistanceFromDragStartY() / (e.mods.isShiftDown() ? 800.0f : 180.0f));
+    proc.setPatch (patch);
+    repaint();
+}
+
+void MacroKnob::mouseDoubleClick (const juce::MouseEvent&)
+{
+    patch = proc.getPatch();
+    if (auto* m = target())
+    {
+        m->params[(size_t) param] = lh::mod::defOf (type).params[(size_t) param].def;
+        proc.setPatch (patch);
         repaint();
     }
 }

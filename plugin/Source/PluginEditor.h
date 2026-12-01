@@ -73,6 +73,8 @@ private:
     TracksPanel tracksPanel;
     MidiPanel midiPanel;
     WingsButton wingsBtn;
+    std::array<std::unique_ptr<MacroKnob>, 4> macros;
+    bool synthOn = false;
     SoundDesignPage soundPage;
 
     // Optimisation : décor (modules + ombres) dessiné une seule fois dans une image

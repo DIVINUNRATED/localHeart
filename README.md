@@ -41,6 +41,11 @@ Bosser à plusieurs sur les mêmes pistes, chacun dans son FL Studio, en direct.
 **MIDI partagés** : importe un .mid (ou glisse-le), toute la room le voit ; glisse-le dans le piano roll pour l'ajouter.
 **Interface** : couleur des voyants, image d'arrière-plan, grain d'usure, rack à gauche/droite, ordre des outils.
 
+## Synthé localHeart
+
+Dans le rack, **+ Instrument** : « Piano intégré » ou « Synthé localHeart » (presets Départ, Basse, Pad, Lead, Pluck).
+Quand le synthé joue, 4 potards rapides apparaissent sous l'instrument (Cutoff, Réso, Attaque, Release) ; « Ouvrir » ouvre le Sound Design.
+
 ## Sound design (les ailes)
 
 Clique sur les **ailes** à droite des outils : une page « rack modulaire » s'ouvre.

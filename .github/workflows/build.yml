@@ -57,8 +57,9 @@ jobs:
           path: build/localHeart_artefacts/Release/VST3/
 
   release:
+    # Ne dépend que de Windows : un build Mac en file d'attente ne bloque plus l'installateur
     needs: build
-    if: github.ref == 'refs/heads/main'
+    if: always() && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4

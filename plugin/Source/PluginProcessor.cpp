@@ -123,6 +123,18 @@ void LocalHeartProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::
             if (auto p = pos->getPpqPosition()) ppq = *p;
             if (auto b = pos->getBpm()) bpm = *b;
         }
+    // Position propre à localHeart : elle avance en continu pendant la lecture.
+    // FL renvoie sa position au début à chaque tour de pattern (souvent 1 mesure) :
+    // on ignore ces retours en arrière, on suit seulement le départ et les sauts en avant.
+    if (playing)
+    {
+        if (! transportWasPlaying || ppq > songPos + 0.5)
+            songPos = ppq;
+        ppq = songPos;
+        songPos += n * bpm / (60.0 * currentSampleRate);
+    }
+    transportWasPlaying = playing;
+
     playingNow = playing;
     ppqNow = ppq;
     bpmNow = bpm;

@@ -43,12 +43,13 @@ juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter();
 struct TestPlayHead : juce::AudioPlayHead
 {
     std::atomic<double> ppq { 0.0 };
+    double wrap = 0.0;   // > 0 : simule FL qui reboucle son pattern (ex. 4 temps)
     juce::Optional<PositionInfo> getPosition() const override
     {
         PositionInfo p;
         p.setIsPlaying (true);
         p.setBpm (120.0);
-        p.setPpqPosition (ppq.load());
+        p.setPpqPosition (wrap > 0.0 ? std::fmod (ppq.load(), wrap) : ppq.load());
         p.setTimeSignature (TimeSignature { 4, 4 });
         return p;
     }
@@ -103,6 +104,7 @@ int main (int argc, char** argv)
     std::unique_ptr<juce::AudioProcessor> proc (createPluginFilter());
 
     TestPlayHead head;
+    head.wrap = arg (args, "--fl-loop-beats", "0").getDoubleValue();
     proc->setPlayHead (&head);
     proc->setPlayConfigDetails (0, 2, 48000.0, 512);
     proc->prepareToPlay (48000.0, 512);

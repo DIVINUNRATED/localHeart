@@ -168,6 +168,8 @@ private:
     double currentSampleRate = 48000.0;
     int currentBlockSize = 512;
     std::atomic<bool> playingNow { false };
+    bool transportWasPlaying = false;
+    double songPos = 0.0;
     std::atomic<double> ppqNow { 0.0 }, bpmNow { 120.0 };
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (LocalHeartProcessor)

@@ -76,7 +76,7 @@ void RulerBar::paint (juce::Graphics& g)
         const int x = (int) roll.beatToX (beat) - vx;
         if (x < SharedPianoRoll::keysW - 2 || x > b.getRight()) continue;
         const bool bar = std::fmod (beat, 4.0) < 1.0e-6;
-        g.setColour (bar ? text.withAlpha (0.45f) : faint);
+        g.setColour (bar ? text.withAlpha (0.7f) : dim);
         if (bar) g.fillRect (x, 6, 1, b.getHeight() - 6);
         else     g.fillRect (x, b.getBottom() - 6, 1, 5);
         if (bar)

@@ -649,7 +649,11 @@ void LocalHeartEditor::paintStatusBar (juce::Graphics& g)
 
 void LocalHeartEditor::paintOverChildren (juce::Graphics& g)
 {
-    scanlines (g, getLocalBounds());   // bandes de l'écran par-dessus tout
+    if (soundPage.isVisible()) return;        // la page Sound Design a ses propres bandes
+    // Bandes de l'écran sur le cadre seulement : le rack et le piano roll restent nets
+    g.excludeClipRegion (workArea);
+    g.excludeClipRegion (rackArea);
+    scanlines (g, getLocalBounds());
 }
 
 void LocalHeartEditor::mouseDown (const juce::MouseEvent& e)
@@ -819,6 +823,7 @@ void LocalHeartEditor::resized()
     pianoRoll.updateSize();
     ruler.setBounds (ruleRow.withWidth (pianoRoll.fitWidth));
     lane.setBounds (laneRow.withWidth (pianoRoll.fitWidth).withTrimmedTop (2));
+    workArea = ruleRow.getUnion (laneRow).getUnion (r);
 }
 
 void LocalHeartEditor::refresh()

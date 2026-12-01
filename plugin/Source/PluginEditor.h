@@ -105,7 +105,7 @@ private:
     bool chromeDirty = true, needsRefresh = false;
 
     int ticks = 0;
-    juce::Rectangle<int> roomCodeArea, brandArea, usersArea, headerArea, trackBarArea, rackArea, scanBarArea, sideArea;
+    juce::Rectangle<int> roomCodeArea, brandArea, usersArea, headerArea, trackBarArea, rackArea, scanBarArea, sideArea, workArea;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (LocalHeartEditor)
 };

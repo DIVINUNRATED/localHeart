@@ -183,6 +183,7 @@ void LocalHeartProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::
     work.clear();
 
     // 1) Sons intégrés : synthé localHeart (s'il est actif), sinon piano intégré quand il n'y a aucun instrument
+    modular.setTransport (playing, ppq, bpm);
     if (modular.isActive())
         modular.render (work.getWritePointer (0), work.getWritePointer (1), n, genMidi);
     else if (! anyInstrument.load())

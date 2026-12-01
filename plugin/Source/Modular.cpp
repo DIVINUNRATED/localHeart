@@ -52,6 +52,50 @@ const std::vector<ModuleDef>& allDefs()
         { Type::output, "output", "OUTPUT", "vers FL", 130,
           { { "VOLUME", 0.0f, 1.0f, 0.7f, false, "" } },
           { "L", "R" }, {} },
+
+        // --- Appareils « studio » illustrés -----------------------------------
+        { Type::tape,   "tape",   "TAPE",   "magneto a bandes", 250,
+          { { "TIME", 0.05f, 1.2f, 0.3f, true, "s" }, { "FDBK", 0.0f, 0.95f, 0.4f, false, "" }, { "WOW", 0.0f, 1.0f, 0.3f, false, "" },
+            { "SAT", 1.0f, 12.0f, 2.0f, true, "x" }, { "MIX", 0.0f, 1.0f, 0.35f, false, "" } },
+          { "IN" }, { "OUT" }, skinWhite, dispReels },
+        { Type::seq,    "seq",    "SEQ-8",  "sequenceur", 240,
+          { { "1", -12.0f, 12.0f, 0.0f, false, "st", 25 }, { "2", -12.0f, 12.0f, 3.0f, false, "st", 25 },
+            { "3", -12.0f, 12.0f, 7.0f, false, "st", 25 }, { "4", -12.0f, 12.0f, 10.0f, false, "st", 25 },
+            { "5", -12.0f, 12.0f, 12.0f, false, "st", 25 }, { "6", -12.0f, 12.0f, 10.0f, false, "st", 25 },
+            { "7", -12.0f, 12.0f, 7.0f, false, "st", 25 }, { "8", -12.0f, 12.0f, 3.0f, false, "st", 25 },
+            { "RATE", 0.0f, 2.0f, 1.0f, false, "", 3 }, { "GATE", 0.05f, 1.0f, 0.5f, false, "" } },
+          {}, { "PITCH", "GATE" }, skinDark, dispLeds },
+        { Type::crush,  "crush",  "SPECTRA", "bitcrusher", 260,
+          { { "BITS", 2.0f, 16.0f, 6.0f, false, "" }, { "RATE", 1.0f, 32.0f, 4.0f, true, "x" }, { "MIX", 0.0f, 1.0f, 1.0f, false, "" } },
+          { "IN" }, { "OUT" }, skinWhite, dispWave },
+        { Type::comp,   "comp",   "COMP",   "compresseur", 240,
+          { { "THRESH", -40.0f, 0.0f, -18.0f, false, "dB" }, { "RATIO", 1.0f, 20.0f, 4.0f, true, ":1" },
+            { "ATT", 0.001f, 0.1f, 0.01f, true, "s" }, { "REL", 0.02f, 1.0f, 0.15f, true, "s" }, { "GAIN", 0.0f, 24.0f, 6.0f, false, "dB" } },
+          { "IN" }, { "OUT" }, skinDark, dispVu },
+        { Type::xy,     "xy",     "XY",     "pad de modulation", 220,
+          { { "X", 0.0f, 1.0f, 0.5f, false, "" }, { "Y", 0.0f, 1.0f, 0.5f, false, "" } },
+          {}, { "X", "Y" }, skinDark, dispXY },
+        { Type::quant,  "quant",  "QUANT",  "gamme", 200,
+          { { "SCALE", 0.0f, 4.0f, 0.0f, false, "", 5 }, { "ROOT", 0.0f, 11.0f, 0.0f, false, "", 12 } },
+          { "PITCH" }, { "PITCH" }, skinWhite, dispCalc },
+        { Type::fx,     "fx",     "FX-467", "chorus / flanger / phaser", 250,
+          { { "TYPE", 0.0f, 2.0f, 0.0f, false, "", 3 }, { "RATE", 0.05f, 8.0f, 0.6f, true, "Hz" },
+            { "DEPTH", 0.0f, 1.0f, 0.5f, false, "" }, { "MIX", 0.0f, 1.0f, 0.5f, false, "" } },
+          { "IN" }, { "OUT" }, skinWhite, dispLcd },
+        { Type::console,"console","CONSOLE","table 4 voies", 250,
+          { { "1", 0.0f, 1.2f, 0.8f, false, "", 0, true }, { "2", 0.0f, 1.2f, 0.8f, false, "", 0, true },
+            { "3", 0.0f, 1.2f, 0.8f, false, "", 0, true }, { "4", 0.0f, 1.2f, 0.8f, false, "", 0, true },
+            { "MASTER", 0.0f, 1.2f, 0.9f, false, "" } },
+          { "1", "2", "3", "4" }, { "L", "R" }, skinDark, dispConsole },
+        { Type::amp,    "amp",    "AMP",    "ampli stereo", 250,
+          { { "GAIN", 0.0f, 2.0f, 1.0f, false, "" }, { "BASS", -1.0f, 1.0f, 0.0f, false, "" }, { "TREBLE", -1.0f, 1.0f, 0.0f, false, "" } },
+          { "L", "R" }, { "L", "R" }, skinWhite, dispVu2 },
+        { Type::synth,  "synth",  "HE-1",   "synthe mono", 300,
+          { { "WAVE", 0.0f, 1.0f, 0.5f, false, "" }, { "DETUNE", 0.0f, 50.0f, 8.0f, false, "ct" },
+            { "CUTOFF", 40.0f, 12000.0f, 1500.0f, true, "Hz" }, { "RES", 0.0f, 1.0f, 0.3f, false, "" },
+            { "A", 0.001f, 2.0f, 0.005f, true, "s" }, { "D", 0.01f, 2.0f, 0.3f, true, "s" },
+            { "S", 0.0f, 1.0f, 0.5f, false, "" }, { "R", 0.01f, 3.0f, 0.3f, true, "s" } },
+          { "PITCH", "GATE" }, { "OUT" }, skinGrey, dispKeys },
     };
     return d;
 }
@@ -217,11 +261,46 @@ Patch Patch::makeDefault()
 
 juce::StringArray Patch::presetNames()
 {
-    return { juce::String::fromUTF8 ("D\xc3\xa9part"), "Basse", "Pad", "Lead", "Pluck" };
+    return { juce::String::fromUTF8 ("D\xc3\xa9part"), "Basse", "Pad", "Lead", "Pluck", "Studio" };
+}
+
+static Patch makeStudio()
+{
+    // Les appareils « studio » branchés ensemble : HE-1 -> SPECTRA -> FX -> TAPE -> COMP -> CONSOLE -> AMP -> OUTPUT
+    Patch p;
+    p.modules.reserve (16);
+    const float r1 = 24.0f, r2 = 372.0f;
+    const auto syn  = p.add (Type::synth, 24, r1).id;
+    const auto seq  = p.add (Type::seq, 348, r1).id;
+    const auto qnt  = p.add (Type::quant, 612, r1).id;
+    const auto xy   = p.add (Type::xy, 836, r1).id;
+    const auto cmp  = p.add (Type::comp, 1080, r1).id;
+    const auto cr   = p.add (Type::crush, 24, r2).id;
+    const auto fx   = p.add (Type::fx, 308, r2).id;
+    const auto tp   = p.add (Type::tape, 582, r2).id;
+    const auto cons = p.add (Type::console, 856, r2).id;
+    const auto amp  = p.add (Type::amp, 1130, r2).id;
+    const auto out  = p.add (Type::output, 1404, r2).id;
+    if (auto* m = p.find (cr)) { m->params[0] = 10.0f; m->params[1] = 2.0f; m->params[2] = 0.5f; }
+    if (auto* m = p.find (tp)) m->params[4] = 0.25f;
+    auto link = [&] (const juce::String& a, int ap, const juce::String& b, int bp, int col) { p.cables.push_back ({ a, ap, b, bp, col }); };
+    link (syn, 0, cr, 0, 0);
+    link (cr, 0, fx, 0, 1);
+    link (fx, 0, tp, 0, 2);
+    link (tp, 0, cmp, 0, 3);
+    link (cmp, 0, cons, 0, 4);
+    link (cons, 0, amp, 0, 5);
+    link (cons, 1, amp, 1, 5);
+    link (amp, 0, out, 0, 6);
+    link (amp, 1, out, 1, 6);
+    link (seq, 0, qnt, 0, 1);
+    juce::ignoreUnused (xy);
+    return p;
 }
 
 Patch Patch::makePreset (int index)
 {
+    if (index == 5) { auto st = makeStudio(); st.presetName = "Studio"; return st; }
     auto p = makeDefault();
     auto set = [&] (const char* id, int i, float v) { if (auto* m = p.find (id)) m->params[(size_t) i] = v; };
     switch (index)
@@ -254,7 +333,7 @@ Patch Patch::makePreset (int index)
             break;
         default: break;
     }
-    p.presetName = presetNames()[juce::jlimit (0, 4, index)];
+    p.presetName = presetNames()[juce::jlimit (0, 5, index)];
     return p;
 }
 
@@ -268,8 +347,8 @@ struct Engine::Graph
     {
         Type type = Type::vco;
         juce::String id;
-        std::array<std::atomic<float>, 8> param {};
-        std::array<float, 8> p {};
+        std::array<std::atomic<float>, 16> param {};
+        std::array<float, 16> p {};
         std::array<std::array<int, maxSrc>, maxIn> src {};
         std::array<int, maxIn> nsrc {};
         int outBase = 0;
@@ -282,6 +361,19 @@ struct Engine::Graph
         std::unique_ptr<juce::Reverb> reverb;
         juce::Random rng;
         std::array<float, 1024> scope {}; std::atomic<int> scopePos { 0 }; int scopeDecim = 0;
+        // appareils illustrés
+        std::atomic<float> meter { 0.0f }, meter2 { 0.0f };
+        std::atomic<int> step { -1 };
+        double phase3 = 0.0, lfoPhase = 0.0;
+        float env2 = 0.0f, hold = 0.0f, lp2 = 0.0f, hp = 0.0f, hp2 = 0.0f, comp = 0.0f, fbk = 0.0f, smX = 0.5f, smY = 0.5f;
+        int holdCount = 0;
+        std::array<float, 4> ap {};
+        void pushScope (float x)
+        {
+            const int pos = scopePos.load (std::memory_order_relaxed);
+            scope[(size_t) (pos & 1023)] = x;
+            scopePos.store ((pos + 1) & 1023, std::memory_order_relaxed);
+        }
     };
 
     std::vector<std::unique_ptr<Node>> nodes;
@@ -331,7 +423,7 @@ void Engine::setPatch (const Patch& p)
     if (g != nullptr && g->structure == key)
     {
         for (size_t i = 0; i < g->nodes.size() && i < p.modules.size(); ++i)
-            for (size_t k = 0; k < p.modules[i].params.size() && k < 8; ++k)
+            for (size_t k = 0; k < p.modules[i].params.size() && k < 16; ++k)
                 g->nodes[i]->param[k].store (p.modules[i].params[k]);
         return;
     }
@@ -346,9 +438,10 @@ void Engine::setPatch (const Patch& p)
         node->type = p.modules[i].type;
         node->id = p.modules[i].id;
         node->outBase = (int) i * Graph::maxOut;
-        for (size_t k = 0; k < p.modules[i].params.size() && k < 8; ++k)
+        for (size_t k = 0; k < p.modules[i].params.size() && k < 16; ++k)
             node->param[k].store (p.modules[i].params[k]);
-        if (node->type == Type::delay) node->delayBuf.assign ((size_t) (sampleRate * 2.0) + 4, 0.0f);
+        if (node->type == Type::delay || node->type == Type::tape) node->delayBuf.assign ((size_t) (sampleRate * 2.0) + 4, 0.0f);
+        if (node->type == Type::fx) node->delayBuf.assign ((size_t) (sampleRate * 0.05) + 4, 0.0f);
         if (node->type == Type::reverb)
         {
             node->reverb = std::make_unique<juce::Reverb>();
@@ -376,6 +469,22 @@ void Engine::setPatch (const Patch& p)
     current.store (ng.get());
     keep.push_back (std::move (ng));
     while (keep.size() > 4) keep.erase (keep.begin());   // les anciens graphes vivent encore un peu
+}
+
+float Engine::readMeter (const juce::String& id, int index) const
+{
+    if (auto* g = current.load())
+        for (auto& n : g->nodes)
+            if (n->id == id) return index == 0 ? n->meter.load() : n->meter2.load();
+    return 0.0f;
+}
+
+int Engine::readStep (const juce::String& id) const
+{
+    if (auto* g = current.load())
+        for (auto& n : g->nodes)
+            if (n->id == id) return n->step.load();
+    return -1;
 }
 
 void Engine::readScope (const juce::String& id, float* dest, int count) const
@@ -413,7 +522,7 @@ void Engine::render (float* L, float* R, int numSamples, const juce::MidiBuffer&
     const float invSr = 1.0f / sr;
 
     for (auto& n : g->nodes)
-        for (size_t k = 0; k < 8; ++k)
+        for (size_t k = 0; k < 16; ++k)
             n->p[k] = n->param[k].load (std::memory_order_relaxed);
 
     auto midiIt = midi.begin();
@@ -615,6 +724,195 @@ void Engine::render (float* L, float* R, int numSamples, const juce::MidiBuffer&
                     const float r = g->connected (n, 1) ? g->in (n, 1) : l;
                     outL += l * p[0];
                     outR += r * p[0];
+                    break;
+                }
+
+                case Type::tape:
+                {
+                    // Écho à bande : temps qui « pleure » (wow), saturation, feedback filtré
+                    const float x = g->in (n, 0);
+                    n.lfoPhase += 0.7 * invSr;
+                    if (n.lfoPhase >= 1.0) n.lfoPhase -= 1.0;
+                    const float wow = 1.0f + p[2] * 0.006f * (float) std::sin (n.lfoPhase * juce::MathConstants<double>::twoPi)
+                                           + p[2] * 0.0015f * (n.rng.nextFloat() - 0.5f);
+                    const int size = (int) n.delayBuf.size();
+                    const float rd = (float) n.delayPos - juce::jlimit (0.01f, 1.9f, p[0] * wow) * sr;
+                    float rp = rd < 0.0f ? rd + size : rd;
+                    const int i0 = (int) rp; const float fr = rp - i0;
+                    float d = n.delayBuf[(size_t) (i0 % size)] * (1.0f - fr) + n.delayBuf[(size_t) ((i0 + 1) % size)] * fr;
+                    n.lp += (d - n.lp) * 0.35f;                 // bande un peu sourde
+                    const float wr = softClip ((x + n.lp * p[1]) * p[3]) / softClip (p[3]);
+                    n.delayBuf[(size_t) n.delayPos] = wr;
+                    n.delayPos = (n.delayPos + 1) % size;
+                    o[0] = x * (1.0f - p[4]) + n.lp * p[4];
+                    n.meter.store (juce::jmax (std::abs (o[0]), n.meter.load() * 0.9995f), std::memory_order_relaxed);
+                    break;
+                }
+                case Type::seq:
+                {
+                    // 8 pas calés sur la lecture de FL
+                    if (! tPlaying) { o[0] = 0.0f; o[1] = 0.0f; n.step.store (-1, std::memory_order_relaxed); break; }
+                    const double perBeat = std::round (p[8]) == 0 ? 1.0 : std::round (p[8]) == 1 ? 2.0 : 4.0;
+                    const double ppq = tPpq + s * tBpm / (60.0 * sr);
+                    const double pos = ppq * perBeat;
+                    const int st = ((int) std::floor (pos) % 8 + 8) % 8;
+                    const double frac = pos - std::floor (pos);
+                    o[0] = std::round (p[(size_t) st]) / 12.0f;
+                    o[1] = frac < p[9] ? 1.0f : 0.0f;
+                    n.step.store (st, std::memory_order_relaxed);
+                    break;
+                }
+                case Type::crush:
+                {
+                    const float x = g->in (n, 0);
+                    if (++n.holdCount >= (int) std::round (p[1])) { n.holdCount = 0; n.hold = x; }
+                    const float levels = std::pow (2.0f, std::round (p[0])) * 0.5f;
+                    const float c = std::round (n.hold * levels) / levels;
+                    o[0] = x * (1.0f - p[2]) + c * p[2];
+                    if (n.scopeDecim++ % 3 == 0) n.pushScope (o[0]);
+                    break;
+                }
+                case Type::comp:
+                {
+                    const float x = g->in (n, 0);
+                    const float lvl = std::abs (x);
+                    const float coef = lvl > n.comp ? std::exp (-invSr / p[2]) : std::exp (-invSr / p[3]);
+                    n.comp = lvl + coef * (n.comp - lvl);
+                    const float db = juce::Decibels::gainToDecibels (n.comp + 1.0e-9f);
+                    const float gr = juce::jmax (0.0f, db - p[0]) * (1.0f - 1.0f / p[1]);
+                    o[0] = x * juce::Decibels::decibelsToGain (p[4] - gr);
+                    n.meter.store (juce::jlimit (0.0f, 1.0f, gr / 20.0f), std::memory_order_relaxed);
+                    break;
+                }
+                case Type::xy:
+                    n.smX += (p[0] - n.smX) * 0.002f;
+                    n.smY += (p[1] - n.smY) * 0.002f;
+                    o[0] = n.smX * 2.0f - 1.0f;
+                    o[1] = n.smY * 2.0f - 1.0f;
+                    break;
+                case Type::quant:
+                {
+                    static const int scales[5][12] = { { 0, 2, 4, 5, 7, 9, 11, -1 }, { 0, 2, 3, 5, 7, 8, 10, -1 },
+                                                       { 0, 2, 4, 7, 9, -1 }, { 0, 3, 5, 6, 7, 10, -1 },
+                                                       { 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11 } };
+                    const int sc = juce::jlimit (0, 4, (int) std::round (p[0]));
+                    const int root = (int) std::round (p[1]);
+                    const float semis = g->in (n, 0) * 12.0f - root;
+                    const int oct = (int) std::floor (semis / 12.0f);
+                    const float within = semis - oct * 12.0f;
+                    float best = 0.0f, bestD = 1.0e9f;
+                    for (int k = 0; k < 12 && scales[sc][k] >= 0; ++k)
+                        for (int o2 = -1; o2 <= 1; ++o2)
+                        {
+                            const float cand = (float) (scales[sc][k] + o2 * 12);
+                            if (std::abs (cand - within) < bestD) { bestD = std::abs (cand - within); best = cand; }
+                            if (k > 0 && sc == 4 && scales[sc][k] == 0) break;
+                        }
+                    o[0] = (oct * 12.0f + best + root) / 12.0f;
+                    break;
+                }
+                case Type::fx:
+                {
+                    const float x = g->in (n, 0);
+                    n.lfoPhase += p[1] * invSr;
+                    if (n.lfoPhase >= 1.0) n.lfoPhase -= 1.0;
+                    const float lfo = 0.5f + 0.5f * (float) std::sin (n.lfoPhase * juce::MathConstants<double>::twoPi);
+                    const int mode = juce::jlimit (0, 2, (int) std::round (p[0]));
+                    float wet = 0.0f;
+                    if (mode == 2)
+                    {
+                        // phaser : 4 passe-tout modulés
+                        const float a = 0.2f + 0.75f * lfo * p[2];
+                        float y = x + n.fbk * 0.5f;
+                        for (auto& st : n.ap) { const float out = -a * y + st; st = y + a * out; y = out; }
+                        n.fbk = y;
+                        wet = y;
+                    }
+                    else
+                    {
+                        const int size = (int) n.delayBuf.size();
+                        const float ms = mode == 0 ? 7.0f + 18.0f * lfo * p[2] : 0.6f + 4.5f * lfo * p[2];
+                        const float rd = (float) n.delayPos - ms * 0.001f * sr;
+                        float rp = rd < 0.0f ? rd + size : rd;
+                        const int i0 = (int) rp; const float fr = rp - i0;
+                        wet = n.delayBuf[(size_t) (i0 % size)] * (1.0f - fr) + n.delayBuf[(size_t) ((i0 + 1) % size)] * fr;
+                        n.delayBuf[(size_t) n.delayPos] = x + (mode == 1 ? wet * 0.7f : 0.0f);
+                        n.delayPos = (n.delayPos + 1) % size;
+                    }
+                    o[0] = x * (1.0f - p[3] * 0.5f) + wet * p[3];
+                    break;
+                }
+                case Type::console:
+                {
+                    static const float pans[4] = { -0.6f, -0.2f, 0.2f, 0.6f };
+                    float l = 0.0f, r = 0.0f;
+                    for (int k = 0; k < 4; ++k)
+                    {
+                        const float v = g->in (n, k) * p[(size_t) k];
+                        l += v * (1.0f - juce::jmax (0.0f, pans[k]));
+                        r += v * (1.0f + juce::jmin (0.0f, pans[k]));
+                    }
+                    o[0] = l * p[4];
+                    o[1] = r * p[4];
+                    n.meter.store (juce::jmax (std::abs (o[0]) * 0.5f + std::abs (o[1]) * 0.5f, n.meter.load() * 0.9995f), std::memory_order_relaxed);
+                    break;
+                }
+                case Type::amp:
+                {
+                    // graves / aigus par séparation passe-bas simple, gain doux
+                    auto band = [&] (float x, float& lpS, float& hpS)
+                    {
+                        lpS += (x - lpS) * 0.02f;
+                        const float hi = x - lpS;
+                        hpS += (hi - hpS) * 0.6f;
+                        return softClip ((x + lpS * p[1] * 0.9f + (hi - hpS + hi) * 0.5f * p[2]) * p[0]);
+                    };
+                    const float inL = g->in (n, 0);
+                    const float inR = g->connected (n, 1) ? g->in (n, 1) : inL;
+                    o[0] = band (inL, n.lp, n.hp);
+                    o[1] = band (inR, n.lp2, n.hp2);
+                    n.meter.store (juce::jmax (std::abs (o[0]), n.meter.load() * 0.9995f), std::memory_order_relaxed);
+                    n.meter2.store (juce::jmax (std::abs (o[1]), n.meter2.load() * 0.9995f), std::memory_order_relaxed);
+                    break;
+                }
+                case Type::synth:
+                {
+                    // Synthé mono complet : 2 oscillateurs désaccordés, filtre, ADSR.
+                    // Sans câble : il joue directement les notes du piano roll.
+                    const float pitchCv = g->connected (n, 0) ? g->in (n, 0) : g->pitch;
+                    const bool gateOn = g->connected (n, 1) ? g->in (n, 1) > 0.5f : g->gate;
+                    const double f = 261.6256 * std::pow (2.0, (double) pitchCv);
+                    const double det = std::pow (2.0, p[1] / 1200.0);
+                    auto osc = [&] (double& ph, double freq)
+                    {
+                        const double dt = juce::jlimit (0.0, 0.45, freq * invSr);
+                        const float saw = (float) (2.0 * ph - 1.0) - polyBlep (ph, dt);
+                        const float sq = (ph < 0.5 ? 1.0f : -1.0f) + polyBlep (ph, dt) - polyBlep (std::fmod (ph + 0.5, 1.0), dt);
+                        ph += dt; if (ph >= 1.0) ph -= 1.0;
+                        return saw + (sq - saw) * p[0];
+                    };
+                    const float v = 0.5f * (osc (n.phase, f) + osc (n.phase2, f * det));
+                    if (gateOn && ! n.lastGate) n.envStage = 1;
+                    if (! gateOn && n.lastGate) n.envStage = 4;
+                    n.lastGate = gateOn;
+                    switch (n.envStage)
+                    {
+                        case 1: n.envLevel += invSr / juce::jmax (0.0005f, p[4]); if (n.envLevel >= 1.0f) { n.envLevel = 1.0f; n.envStage = 2; } break;
+                        case 2: n.envLevel += (p[6] - n.envLevel) * (1.0f - std::exp (-invSr / (p[5] * 0.3f))); break;
+                        case 4: n.envLevel *= std::exp (-invSr / (p[7] * 0.3f)); if (n.envLevel < 1.0e-5f) { n.envLevel = 0.0f; n.envStage = 0; } break;
+                        default: break;
+                    }
+                    const float fc = juce::jlimit (30.0f, sr * 0.45f, p[2] * std::exp2 (n.envLevel * 3.0f));
+                    const float gg = std::tan (juce::MathConstants<float>::pi * fc * invSr);
+                    const float k = 2.0f - 1.9f * p[3];
+                    const float a1 = 1.0f / (1.0f + gg * (gg + k));
+                    const float v3 = v - n.z2;
+                    const float v1 = a1 * n.z1 + gg * a1 * v3;
+                    const float v2 = n.z2 + gg * v1;
+                    n.z1 = 2.0f * v1 - n.z1;
+                    n.z2 = 2.0f * v2 - n.z2;
+                    o[0] = v2 * n.envLevel * 0.7f;
+                    n.meter.store (gateOn ? 1.0f : 0.0f, std::memory_order_relaxed);
                     break;
                 }
                 case Type::count: break;

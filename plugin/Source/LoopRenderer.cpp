@@ -112,6 +112,7 @@ bool LoopRenderer::start (const Request& req, const std::vector<SlotSpec>& slots
 
             work.clear();
             // Sons intégrés : synthé (s'il est actif), sinon piano quand il n'y a aucun instrument
+            modular.setTransport (true, head.ppq, req.bpm);
             if (modular.isActive())
                 modular.render (work.getWritePointer (0), work.getWritePointer (1), n, midi);
             else if (builtinInstrument)

@@ -336,7 +336,15 @@ juce::Rectangle<float> ModularCanvas::knobBounds (int i, int pi) const
     const int np = (int) d.params.size();
     auto area = juce::Rectangle<float> (b.getX() + 8.0f, b.getY() + 36.0f, b.getWidth() - 16.0f, b.getHeight() - 156.0f);
     if (m.type == Type::scope) area = { b.getX() + 8.0f, b.getY() + 166.0f, b.getWidth() - 16.0f, 60.0f };
-    const int cols = juce::jlimit (1, 3, (int) (area.getWidth() / 58.0f));
+    int cols = juce::jlimit (1, 3, (int) (area.getWidth() / 58.0f));
+    if (d.skin != skinPhosphor)
+    {
+        // Appareil illustré : l'écran en haut, les boutons dessous (le synthé : clavier en bas)
+        auto disp = displayBounds (i);
+        if (d.display == dispKeys) area = { b.getX() + 10.0f, b.getY() + 38.0f, b.getWidth() - 20.0f, disp.getY() - b.getY() - 42.0f };
+        else area = { b.getX() + 10.0f, disp.getBottom() + 4.0f, b.getWidth() - 20.0f, b.getBottom() - 120.0f - disp.getBottom() - 4.0f };
+        cols = np >= 8 ? (np == 10 ? 5 : 4) : juce::jlimit (1, 5, np);
+    }
     const int rows = (np + cols - 1) / juce::jmax (1, cols);
     const float cw = area.getWidth() / cols, ch = area.getHeight() / juce::jmax (1, rows);
     const int r = pi / cols, c = pi % cols;
@@ -364,8 +372,9 @@ ModularCanvas::KnobHit ModularCanvas::knobAt (juce::Point<float> p) const
     {
         if (! moduleBounds (i).contains (p)) continue;
         auto& d = defOf (patch.modules[(size_t) i].type);
+        if (d.type == Type::xy) return {};
         for (int k = 0; k < (int) d.params.size(); ++k)
-            if (knobBounds (i, k).reduced (4.0f, 14.0f).contains (p)) return { i, k };
+            if (knobBounds (i, k).reduced (4.0f, d.skin != skinPhosphor ? 8.0f : 14.0f).contains (p)) return { i, k };
         return {};
     }
     return {};
@@ -404,12 +413,372 @@ juce::String ModularCanvas::valueText (const ParamDef& d, float v) const
     }
     if (n == "MODE") { static const char* m[] = { "LP", "BP", "HP" }; return m[juce::jlimit (0, 2, (int) std::round (v))]; }
     if (n == "OCTAVE" || n == "TUNE") return (v > 0 ? "+" : "") + juce::String ((int) std::round (v)) + (n == "TUNE" ? " ST" : "");
+    if (juce::String (d.unit) == "st") return (v > 0.5f ? "+" : "") + juce::String ((int) std::round (v));
+    if (n == "RATE" && d.steps == 3) { static const char* r[] = { "1/4", "1/8", "1/16" }; return r[juce::jlimit (0, 2, (int) std::round (v))]; }
+    if (n == "SCALE") { static const char* sc[] = { "MAJ", "MIN", "PENTA", "BLUES", "CHRO" }; return sc[juce::jlimit (0, 4, (int) std::round (v))]; }
+    if (n == "ROOT") { static const char* nt[] = { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" }; return nt[juce::jlimit (0, 11, (int) std::round (v))]; }
+    if (n == "TYPE") { static const char* t[] = { "CHORUS", "FLANGER", "PHASER" }; return t[juce::jlimit (0, 2, (int) std::round (v))]; }
+    if (juce::String (d.unit) == "dB") return juce::String ((int) std::round (v)) + " dB";
+    if (juce::String (d.unit) == ":1") return juce::String (v, 1) + ":1";
     if (juce::String (d.unit) == "Hz") return v >= 1000.0f ? juce::String (v / 1000.0f, 1) + "K" : juce::String (v, v < 10.0f ? 2 : 0);
     if (juce::String (d.unit) == "s") return v < 1.0f ? juce::String ((int) (v * 1000.0f)) + "MS" : juce::String (v, 2) + "S";
     if (juce::String (d.unit) == "ct") return juce::String ((int) v) + " CT";
     if (juce::String (d.unit) == "x") return juce::String (v, 1) + "X";
     if (d.min < 0.0f) return juce::String (v, 2);
     return juce::String ((int) std::round (toNorm (d, v) * 100.0f)) + " %";
+}
+
+
+juce::Rectangle<float> ModularCanvas::displayBounds (int i) const
+{
+    auto b = moduleBounds (i);
+    const auto& d = defOf (patch.modules[(size_t) i].type);
+    float h = 0.0f;
+    switch (d.display)
+    {
+        case dispReels: h = 104.0f; break;   case dispLeds: h = 70.0f; break;    case dispWave: h = 92.0f; break;
+        case dispVu: h = 80.0f; break;       case dispXY: h = 156.0f; break;     case dispCalc: h = 112.0f; break;
+        case dispLcd: h = 56.0f; break;      case dispVu2: h = 80.0f; break;     case dispConsole: h = 54.0f; break;
+        case dispKeys: return { b.getX() + 10.0f, b.getBottom() - 166.0f, b.getWidth() - 20.0f, 40.0f };
+        default: return {};
+    }
+    return { b.getX() + 10.0f, b.getY() + 38.0f, b.getWidth() - 20.0f, h };
+}
+
+namespace
+{
+    // Style « illustration » : aplats, gros contour sombre
+    const juce::Colour inkLine (0xff141414);
+    juce::Colour bodyFor (int skin)  { return skin == skinWhite ? juce::Colour (0xffeceae3) : skin == skinDark ? juce::Colour (0xff2c2d2f) : juce::Colour (0xff5b5e62); }
+    juce::Colour labelFor (int skin) { return skin == skinWhite ? juce::Colour (0xff3a3a3a) : juce::Colour (0xffe9e9e6); }
+
+    void outlineRect (juce::Graphics& g, juce::Rectangle<float> r, juce::Colour fill, float radius = 4.0f, float w = 2.0f)
+    {
+        g.setColour (fill);
+        g.fillRoundedRectangle (r, radius);
+        g.setColour (inkLine);
+        g.drawRoundedRectangle (r, radius, w);
+    }
+
+    void vuMeter (juce::Graphics& g, juce::Rectangle<float> r, float level, const juce::String& label)
+    {
+        outlineRect (g, r, juce::Colour (0xfff3e9c6), 3.0f, 1.8f);
+        const auto c = juce::Point<float> (r.getCentreX(), r.getBottom() - 6.0f);
+        const float rad = juce::jmin (r.getWidth() * 0.45f, r.getHeight() - 14.0f);
+        const float a0 = -0.8f, a1 = 0.8f;
+        juce::Path scale, red;
+        scale.addCentredArc (c.x, c.y, rad, rad, 0.0f, a0, a0 + (a1 - a0) * 0.72f, true);
+        red.addCentredArc (c.x, c.y, rad, rad, 0.0f, a0 + (a1 - a0) * 0.72f, a1, true);
+        g.setColour (juce::Colour (0xff2a2a2a));
+        g.strokePath (scale, juce::PathStrokeType (1.4f));
+        g.setColour (juce::Colour (0xffd8382c));
+        g.strokePath (red, juce::PathStrokeType (3.0f));
+        for (int k = 0; k <= 8; ++k)
+        {
+            const float a = a0 + (a1 - a0) * k / 8.0f;
+            g.setColour (juce::Colour (0xff2a2a2a));
+            g.drawLine (c.x + std::sin (a) * rad, c.y - std::cos (a) * rad, c.x + std::sin (a) * (rad - 5.0f), c.y - std::cos (a) * (rad - 5.0f), 1.0f);
+        }
+        const float a = a0 + (a1 - a0) * juce::jlimit (0.0f, 1.0f, level);
+        g.setColour (inkLine);
+        g.drawLine (c.x, c.y, c.x + std::sin (a) * rad * 0.98f, c.y - std::cos (a) * rad * 0.98f, 1.6f);
+        g.setFont (caps (10.0f));
+        g.drawText (label, r.withTrimmedTop (r.getHeight() * 0.42f).withHeight (12.0f), juce::Justification::centred);
+    }
+}
+
+void ModularCanvas::paintDisplay (juce::Graphics& g, int i, juce::Rectangle<float> r)
+{
+    auto& m = patch.modules[(size_t) i];
+    auto& d = defOf (m.type);
+    auto& eng = proc.getModular();
+    const double t = juce::Time::getMillisecondCounterHiRes() * 0.001;
+
+    switch (d.display)
+    {
+        case dispReels:
+        {
+            // Deux bobines qui tournent pendant la lecture
+            outlineRect (g, r, juce::Colour (0xffd9dde0), 4.0f);
+            const float rad = juce::jmin (r.getHeight() * 0.42f, r.getWidth() * 0.22f);
+            const float spin = proc.isPlaying() ? (float) std::fmod (t * 2.4, juce::MathConstants<double>::twoPi) : 0.0f;
+            for (int k = 0; k < 2; ++k)
+            {
+                const auto c = juce::Point<float> (r.getX() + r.getWidth() * (k == 0 ? 0.27f : 0.73f), r.getCentreY() - 4.0f);
+                g.setColour (juce::Colour (0xfffbfbf8));
+                g.fillEllipse (c.x - rad, c.y - rad, rad * 2, rad * 2);
+                g.setColour (inkLine);
+                g.drawEllipse (c.x - rad, c.y - rad, rad * 2, rad * 2, 2.0f);
+                g.setColour (juce::Colour (0xff5a5d60));
+                for (int sp = 0; sp < 3; ++sp)
+                {
+                    const float a = spin * (k == 0 ? 1.0f : 1.15f) + sp * juce::MathConstants<float>::twoPi / 3.0f;
+                    juce::Path blade;
+                    blade.addRoundedRectangle (-rad * 0.12f, -rad * 0.85f, rad * 0.24f, rad * 0.5f, 3.0f);
+                    g.fillPath (blade, juce::AffineTransform::rotation (a).translated (c.x, c.y));
+                }
+                g.setColour (inkLine);
+                g.fillEllipse (c.x - rad * 0.16f, c.y - rad * 0.16f, rad * 0.32f, rad * 0.32f);
+            }
+            // tête de lecture + boutons verts
+            g.setColour (juce::Colour (0xff6f7376));
+            g.fillRect (r.getCentreX() - 18.0f, r.getBottom() - 16.0f, 36.0f, 8.0f);
+            for (int k = 0; k < 6; ++k)
+            {
+                auto btn = juce::Rectangle<float> (r.getX() + 10.0f + k * 12.0f, r.getBottom() - 14.0f, 9.0f, 6.0f);
+                g.setColour (k == 1 && proc.isPlaying() ? juce::Colour (0xff3ddc5a) : juce::Colour (0xff3f9e5a));
+                g.fillRect (btn);
+            }
+            break;
+        }
+        case dispLeds:
+        {
+            // Afficheur à points rouges : le motif et le pas en cours
+            outlineRect (g, r, juce::Colour (0xff0d0d0d), 3.0f);
+            const int cur = eng.readStep (m.id);
+            const float cw = (r.getWidth() - 16.0f) / 8.0f;
+            for (int k = 0; k < 8; ++k)
+            {
+                const int level = juce::roundToInt ((m.params[(size_t) k] + 12.0f) / 24.0f * 6.0f);
+                for (int row = 0; row < 7; ++row)
+                {
+                    const bool on = row <= level;
+                    const float x = r.getX() + 8.0f + k * cw + cw * 0.5f, y = r.getBottom() - 9.0f - row * ((r.getHeight() - 16.0f) / 7.0f);
+                    g.setColour (on ? (k == cur ? juce::Colour (0xffff6b4a) : juce::Colour (0xffc8261a)) : juce::Colour (0xff3a0f0b));
+                    g.fillEllipse (x - 2.6f, y - 2.6f, 5.2f, 5.2f);
+                }
+            }
+            break;
+        }
+        case dispWave:
+        {
+            // Écran bleu clair et onde verte (comme le rack blanc)
+            outlineRect (g, r, juce::Colour (0xff9fd2e4), 3.0f);
+            auto scr = r.reduced (7.0f);
+            g.setColour (juce::Colour (0xff10261a));
+            g.fillRect (scr);
+            float buf[200];
+            eng.readScope (m.id, buf, 200);
+            juce::Path w;
+            for (int k = 0; k < 200; ++k)
+            {
+                const float x = scr.getX() + scr.getWidth() * k / 199.0f;
+                const float y = scr.getCentreY() - juce::jlimit (-1.0f, 1.0f, buf[k]) * scr.getHeight() * 0.45f;
+                if (k == 0) w.startNewSubPath (x, y); else w.lineTo (x, y);
+            }
+            g.setColour (juce::Colour (0xff4ad86a));
+            g.strokePath (w, juce::PathStrokeType (1.3f));
+            break;
+        }
+        case dispVu:
+            vuMeter (g, r.withSizeKeepingCentre (juce::jmin (r.getWidth(), 150.0f), r.getHeight()), eng.readMeter (m.id), "GR");
+            break;
+        case dispVu2:
+        {
+            auto left = r.withWidth (r.getWidth() * 0.5f - 4.0f);
+            vuMeter (g, left, eng.readMeter (m.id, 0), "L");
+            vuMeter (g, left.translated (r.getWidth() * 0.5f + 4.0f, 0.0f), eng.readMeter (m.id, 1), "R");
+            break;
+        }
+        case dispConsole:
+        {
+            g.setColour (juce::Colour (0xffc8261a));
+            for (int k = 0; k < 6; ++k) g.fillRect (r.getX() + 8.0f + k * 9.0f, r.getY() + 10.0f, 5.0f, 3.0f);
+            vuMeter (g, r.withTrimmedLeft (r.getWidth() * 0.45f), eng.readMeter (m.id), "VU");
+            break;
+        }
+        case dispXY:
+        {
+            // Écran à grille + sinus + point rouge déplaçable
+            outlineRect (g, r, juce::Colour (0xff111213), 3.0f);
+            auto scr = r.reduced (6.0f);
+            g.setColour (juce::Colour (0xff3a3b3d));
+            for (int k = 1; k < 8; ++k)
+            {
+                g.drawVerticalLine ((int) (scr.getX() + scr.getWidth() * k / 8.0f), scr.getY(), scr.getBottom());
+                g.drawHorizontalLine ((int) (scr.getY() + scr.getHeight() * k / 8.0f), scr.getX(), scr.getRight());
+            }
+            juce::Path sine;
+            for (int k = 0; k <= 60; ++k)
+            {
+                const float x = scr.getX() + scr.getWidth() * k / 60.0f;
+                const float y = scr.getCentreY() - std::sin (k / 60.0f * juce::MathConstants<float>::twoPi * 2.0f) * scr.getHeight() * 0.18f * (0.4f + m.params[1]);
+                if (k == 0) sine.startNewSubPath (x, y); else sine.lineTo (x, y);
+            }
+            g.setColour (juce::Colour (0xffff7a2b).withAlpha (0.6f));
+            g.strokePath (sine, juce::PathStrokeType (1.4f));
+            const float px = scr.getX() + scr.getWidth() * m.params[0], py = scr.getBottom() - scr.getHeight() * m.params[1];
+            g.setColour (juce::Colours::white.withAlpha (0.25f));
+            g.drawVerticalLine ((int) px, scr.getY(), scr.getBottom());
+            g.drawHorizontalLine ((int) py, scr.getX(), scr.getRight());
+            g.setColour (juce::Colour (0xffe8261a));
+            g.fillEllipse (px - 7.0f, py - 7.0f, 14.0f, 14.0f);
+            g.setColour (inkLine);
+            g.drawEllipse (px - 7.0f, py - 7.0f, 14.0f, 14.0f, 1.5f);
+            break;
+        }
+        case dispCalc:
+        {
+            // Petit écran vert + clavier (comme la « calculatrice »)
+            static const char* scales[] = { "MAJEUR", "MINEUR", "PENTA", "BLUES", "CHROMA" };
+            static const char* notes[] = { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" };
+            auto lcdR = r.withHeight (34.0f);
+            outlineRect (g, lcdR, juce::Colour (0xffd9e6c8), 3.0f, 1.6f);
+            g.setColour (juce::Colour (0xff1d2a12));
+            g.setFont (lcdFont (19.0f));
+            g.drawText (juce::String ("SO IS THAT ") + notes[juce::jlimit (0, 11, (int) std::round (m.params[1]))] + " " + scales[juce::jlimit (0, 4, (int) std::round (m.params[0]))] + " ?",
+                        lcdR.reduced (6.0f, 0.0f), juce::Justification::centredLeft);
+            auto pad = r.withTrimmedTop (42.0f);
+            for (int row = 0; row < 3; ++row)
+                for (int col = 0; col < 5; ++col)
+                {
+                    auto k = juce::Rectangle<float> (pad.getX() + col * pad.getWidth() / 5.0f + 4.0f, pad.getY() + row * pad.getHeight() / 3.0f + 3.0f,
+                                                     pad.getWidth() / 5.0f - 8.0f, pad.getHeight() / 3.0f - 6.0f);
+                    g.setColour (juce::Colour (0xffd0d2d4));
+                    g.fillEllipse (k.withSizeKeepingCentre (juce::jmin (k.getWidth(), k.getHeight()), juce::jmin (k.getWidth(), k.getHeight())));
+                    g.setColour (inkLine);
+                    g.drawEllipse (k.withSizeKeepingCentre (juce::jmin (k.getWidth(), k.getHeight()), juce::jmin (k.getWidth(), k.getHeight())), 1.3f);
+                }
+            break;
+        }
+        case dispLcd:
+        {
+            static const char* modes[] = { "CHORUS", "FLANGER", "PHASER" };
+            auto lcdR = r.withSizeKeepingCentre (r.getWidth() * 0.62f, r.getHeight() - 8.0f);
+            outlineRect (g, lcdR, juce::Colour (0xffe9d35a), 3.0f, 1.8f);
+            g.setColour (juce::Colour (0xff2b2610));
+            g.setFont (lcdFont (24.0f));
+            g.drawText (juce::String ("467 ") + modes[juce::jlimit (0, 2, (int) std::round (m.params[0]))], lcdR, juce::Justification::centred);
+            g.setColour (juce::Colour (0xff3f9e5a));
+            g.fillRect (r.getX() + 4.0f, r.getCentreY() - 6.0f, 14.0f, 12.0f);
+            break;
+        }
+        case dispKeys:
+        {
+            // Clavier du synthé : une touche orange s'allume quand il joue
+            outlineRect (g, r, juce::Colour (0xff3b3e42), 3.0f);
+            const int n = 14;
+            const float kw = (r.getWidth() - 8.0f) / n;
+            const bool on = eng.readMeter (m.id) > 0.5f;
+            for (int k = 0; k < n; ++k)
+            {
+                auto key = juce::Rectangle<float> (r.getX() + 4.0f + k * kw, r.getY() + 4.0f, kw - 2.0f, r.getHeight() - 8.0f);
+                const bool orange = k == 7;
+                g.setColour (orange ? (on ? juce::Colour (0xffffa53a) : juce::Colour (0xffd9822c)) : juce::Colour (0xff1c1d1f));
+                g.fillRoundedRectangle (key, 2.0f);
+                g.setColour (juce::Colour (0xff767a7e));
+                g.drawRoundedRectangle (key, 2.0f, 1.0f);
+            }
+            break;
+        }
+        default: break;
+    }
+}
+
+void ModularCanvas::paintDevice (juce::Graphics& g, int i)
+{
+    auto& m = patch.modules[(size_t) i];
+    auto& d = defOf (m.type);
+    auto b = moduleBounds (i);
+    const auto body = bodyFor (d.skin), lab = labelFor (d.skin);
+
+    // Boîtier : aplat + gros contour + petite ombre décalée
+    g.setColour (juce::Colours::black.withAlpha (0.5f));
+    g.fillRoundedRectangle (b.translated (4.0f, 5.0f), 8.0f);
+    g.setColour (body);
+    g.fillRoundedRectangle (b, 8.0f);
+    g.setColour (body.brighter (0.12f));
+    g.drawLine (b.getX() + 8.0f, b.getY() + 2.5f, b.getRight() - 8.0f, b.getY() + 2.5f, 1.5f);
+    g.setColour (inkLine);
+    g.drawRoundedRectangle (b, 8.0f, 2.4f);
+
+    // Nom + marque (« HE » sur les sombres, « She » sur les clairs)
+    g.setColour (lab);
+    g.setFont (caps (16.0f));
+    g.drawText (d.title, juce::Rectangle<float> (b.getX() + 12.0f, b.getY() + 7.0f, b.getWidth() - 70.0f, 22.0f), juce::Justification::centredLeft);
+    auto brand = juce::Rectangle<float> (b.getRight() - 48.0f, b.getY() + 7.0f, 38.0f, 22.0f);
+    if (d.skin == skinWhite)
+    {
+        g.setColour (juce::Colour (0xff9c9c98));
+        g.setFont (juce::Font (juce::FontOptions (fonts().uiBold).withHeight (17.0f)).italicised());
+        g.drawText ("She", brand, juce::Justification::centredRight);
+    }
+    else
+    {
+        g.setColour (juce::Colour (0xfff2f2f0));
+        g.fillRect (brand.withTrimmedLeft (8.0f));
+        g.setColour (inkLine);
+        g.setFont (title (17.0f));
+        g.drawText ("HE", brand.withTrimmedLeft (8.0f), juce::Justification::centred);
+    }
+
+    paintDisplay (g, i, displayBounds (i));
+
+    // Boutons : potards plats (sombres sur blanc, argent sur noir) ou faders
+    if (m.type != Type::xy)
+        for (int k = 0; k < (int) d.params.size(); ++k)
+        {
+            auto cell = knobBounds (i, k);
+            auto& pd = d.params[(size_t) k];
+            const float nv = toNorm (pd, m.params[(size_t) k]);
+            g.setColour (lab.withAlpha (0.85f));
+            g.setFont (caps (10.5f));
+            g.drawText (pd.name, cell.withHeight (12.0f), juce::Justification::centred);
+            if (pd.fader)
+            {
+                auto slot = juce::Rectangle<float> (6.0f, cell.getHeight() - 30.0f).withCentre ({ cell.getCentreX(), cell.getCentreY() + 2.0f });
+                g.setColour (juce::Colour (0xff0e0e0e));
+                g.fillRoundedRectangle (slot, 3.0f);
+                const float y = slot.getBottom() - nv * slot.getHeight();
+                auto cap = juce::Rectangle<float> (cell.getWidth() * 0.55f, 12.0f).withCentre ({ cell.getCentreX(), y });
+                outlineRect (g, cap, juce::Colour (0xffdedfe0), 2.0f, 1.6f);
+                g.setColour (juce::Colour (0xffd8382c));
+                g.fillRect (cap.getX() + 3.0f, cap.getCentreY() - 1.0f, cap.getWidth() - 6.0f, 2.0f);
+                continue;
+            }
+            const float size = juce::jmax (12.0f, juce::jmin (cell.getWidth() - 12.0f, cell.getHeight() - 26.0f, 42.0f));
+            auto kr = juce::Rectangle<float> (size, size).withCentre ({ cell.getCentreX(), cell.getY() + 14.0f + size * 0.5f });
+            const auto kc = d.skin == skinWhite ? juce::Colour (0xff3d4043) : d.skin == skinGrey ? juce::Colour (0xff2a2b2d) : juce::Colour (0xffc9cbce);
+            g.setColour (juce::Colours::black.withAlpha (0.35f));
+            g.fillEllipse (kr.translated (1.5f, 2.0f));
+            g.setColour (kc);
+            g.fillEllipse (kr);
+            g.setColour (inkLine);
+            g.drawEllipse (kr, 1.8f);
+            const float a = juce::MathConstants<float>::pi * (-0.75f + 1.5f * nv);
+            g.setColour (kc.getPerceivedBrightness() > 0.5f ? inkLine : juce::Colours::white);
+            g.drawLine (kr.getCentreX(), kr.getCentreY(), kr.getCentreX() + std::sin (a) * size * 0.42f, kr.getCentreY() - std::cos (a) * size * 0.42f, 2.0f);
+            g.setColour (lab);
+            g.setFont (font (10.5f, 600));
+            g.drawText (valueText (pd, m.params[(size_t) k]), juce::Rectangle<float> (cell.getX(), kr.getBottom() + 1.0f, cell.getWidth(), 12.0f), juce::Justification::centred);
+        }
+
+    // Prises : trou noir à bague grise, sorties à bague verte (comme les fiches de l'image)
+    auto& dd = d;
+    auto isConnected = [&] (bool output, int port)
+    {
+        for (auto& c : patch.cables)
+            if ((output && c.from == m.id && c.fromPort == port) || (! output && c.to == m.id && c.toPort == port)) return true;
+        return false;
+    };
+    for (int pass = 0; pass < 2; ++pass)
+    {
+        const bool out = pass == 1;
+        const int n = (int) (out ? dd.outs.size() : dd.ins.size());
+        for (int k = 0; k < n; ++k)
+        {
+            auto c = jackPos (i, out, k);
+            g.setColour (lab.withAlpha (0.85f));
+            g.setFont (caps (10.0f));
+            g.drawText (out ? dd.outs[(size_t) k] : dd.ins[(size_t) k], juce::Rectangle<float> (c.x - 22.0f, c.y - 25.0f, 44.0f, 12.0f), juce::Justification::centred);
+            g.setColour (out ? juce::Colour (0xff3fae5c) : juce::Colour (0xffa9acaf));
+            g.fillEllipse (c.x - 9.0f, c.y - 9.0f, 18.0f, 18.0f);
+            g.setColour (inkLine);
+            g.drawEllipse (c.x - 9.0f, c.y - 9.0f, 18.0f, 18.0f, 1.8f);
+            g.fillEllipse (c.x - 4.5f, c.y - 4.5f, 9.0f, 9.0f);
+            if (isConnected (out, k)) { g.setColour (juce::Colour (0xffd8382c)); g.fillEllipse (c.x - 2.0f, c.y - 2.0f, 4.0f, 4.0f); }
+        }
+    }
 }
 
 //==============================================================================
@@ -501,6 +870,7 @@ void ModularCanvas::paintModule (juce::Graphics& g, int i)
     auto& m = patch.modules[(size_t) i];
     auto& d = defOf (m.type);
     auto b = moduleBounds (i);
+    if (d.skin != skinPhosphor) { paintDevice (g, i); return; }
 
     g.setColour (phos.withAlpha (0.035f));
     g.fillRect (b);
@@ -631,6 +1001,10 @@ void ModularCanvas::repaintLive()
         if (t == Type::scope)  repaint (scopeBounds (i).expanded (4.0f).toNearestInt());
         if (t == Type::output) repaint (moduleBounds (i).withTrimmedTop (108.0f).withHeight (106.0f).toNearestInt());
         if (t == Type::keys)   repaint (juce::Rectangle<int> (36, 36).withCentre ({ (int) moduleBounds (i).getCentreX(), (int) moduleBounds (i).getY() + 150 }));
+        const int disp = defOf (t).display;
+        const bool live = disp == dispWave || disp == dispVu || disp == dispVu2 || disp == dispConsole || disp == dispLeds || disp == dispKeys
+                          || (disp == dispReels && proc.isPlaying());
+        if (live) repaint (displayBounds (i).expanded (3.0f).toNearestInt());
     }
 }
 
@@ -698,6 +1072,15 @@ void ModularCanvas::mouseDown (const juce::MouseEvent& e)
         return;
     }
 
+    if (const int xm = moduleAt (e.position); xm >= 0 && patch.modules[(size_t) xm].type == Type::xy
+        && displayBounds (xm).reduced (6.0f).contains (e.position))
+    {
+        drag = Drag::xy;
+        dragModule = xm;
+        mouseDrag (e);
+        return;
+    }
+
     if (const auto k = knobAt (e.position); k.module >= 0)
     {
         drag = Drag::knob;
@@ -756,6 +1139,16 @@ void ModularCanvas::mouseDrag (const juce::MouseEvent& e)
             if (auto* vp = findParentComponentOfClass<juce::Viewport>())
                 vp->setViewPosition (panStartView - (e.getScreenPosition() - panStartMouse));
             break;
+        case Drag::xy:
+        {
+            auto scr = displayBounds (dragModule).reduced (6.0f);
+            auto& m = patch.modules[(size_t) dragModule];
+            m.params[0] = juce::jlimit (0.0f, 1.0f, (e.position.x - scr.getX()) / scr.getWidth());
+            m.params[1] = juce::jlimit (0.0f, 1.0f, (scr.getBottom() - e.position.y) / scr.getHeight());
+            repaint (displayBounds (dragModule).expanded (4.0f).toNearestInt());
+            if (onChanged) onChanged (false);
+            break;
+        }
         case Drag::none: break;
     }
 }
@@ -779,7 +1172,7 @@ void ModularCanvas::mouseUp (const juce::MouseEvent& e)
         updateSize();
         if (onChanged) onChanged (false);
     }
-    else if (drag == Drag::knob)
+    else if (drag == Drag::knob || drag == Drag::xy)
     {
         if (onChanged) onChanged (false);
     }

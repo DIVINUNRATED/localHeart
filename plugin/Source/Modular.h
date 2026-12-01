@@ -11,7 +11,13 @@
 // échantillon de retard, ce qui autorise les boucles de feedback comme sur un vrai rack).
 namespace lh::mod
 {
-enum class Type : int { keys, vco, noise, lfo, env, vcf, vca, mixer, drive, delay, reverb, scope, output, count };
+enum class Type : int { keys, vco, noise, lfo, env, vcf, vca, mixer, drive, delay, reverb, scope, output,
+                        // appareils « studio » illustrés
+                        tape, seq, crush, comp, xy, quant, fx, console, amp, synth, count };
+
+/** Apparence des appareils illustrés */
+enum Skin { skinPhosphor = 0, skinWhite = 1, skinDark = 2, skinGrey = 3 };
+enum Display { dispNone = 0, dispReels, dispLeds, dispWave, dispVu, dispXY, dispCalc, dispLcd, dispVu2, dispKeys, dispConsole };
 
 struct ParamDef
 {
@@ -20,6 +26,7 @@ struct ParamDef
     bool log;
     const char* unit;
     int steps = 0;            // > 0 : sélecteur (ex. forme d'onde)
+    bool fader = false;       // dessiné en fader vertical
 };
 
 struct ModuleDef
@@ -31,6 +38,8 @@ struct ModuleDef
     int width;
     std::vector<ParamDef> params;
     std::vector<const char*> ins, outs;
+    int skin = skinPhosphor;
+    int display = dispNone;
 };
 
 const std::vector<ModuleDef>& allDefs();
@@ -85,6 +94,12 @@ public:
     void render (float* left, float* right, int numSamples, const juce::MidiBuffer& midi);
     bool isActive() const;
     void allNotesOff();
+    /** Position de lecture (pour le séquenceur), appelé avant render() sur le thread audio */
+    void setTransport (bool playing, double ppq, double bpm) { tPlaying = playing; tPpq = ppq; tBpm = bpm; }
+    /** Valeur d'un vumètre de module (0..1) */
+    float readMeter (const juce::String& moduleId, int index = 0) const;
+    /** Pas courant d'un séquenceur (-1 si arrêté) */
+    int readStep (const juce::String& moduleId) const;
 
     /** Dernières valeurs passées dans un module Scope (pour l'affichage). */
     void readScope (const juce::String& moduleId, float* dest, int count) const;
@@ -98,5 +113,7 @@ private:
     std::vector<std::unique_ptr<Graph>> keep;
     double sampleRate = 48000.0;
     std::atomic<float> outLevel { 0.0f };
+    bool tPlaying = false;
+    double tPpq = 0.0, tBpm = 120.0;
 };
 } // namespace lh::mod

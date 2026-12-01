@@ -76,6 +76,9 @@ private:
     int moduleAt (juce::Point<float>) const;
     int moduleIndex (const juce::String& id) const;
     void paintModule (juce::Graphics&, int i);
+    void paintDevice (juce::Graphics&, int i);          // appareils illustrés
+    void paintDisplay (juce::Graphics&, int i, juce::Rectangle<float>);
+    juce::Rectangle<float> displayBounds (int i) const;
     void paintKnob (juce::Graphics&, juce::Rectangle<float>, const lh::mod::ParamDef&, float value, bool hot);
     void paintJack (juce::Graphics&, juce::Point<float>, bool output, bool connected);
     void paintCable (juce::Graphics&, juce::Point<float> a, juce::Point<float> b, juce::Colour, bool ghost = false);
@@ -87,7 +90,7 @@ private:
     LocalHeartProcessor& proc;
     lh::mod::Patch& patch;
 
-    enum class Drag { none, knob, module, cable, pan } drag = Drag::none;
+    enum class Drag { none, knob, module, cable, pan, xy } drag = Drag::none;
     KnobHit dragKnob, hoverKnob;
     float dragStartNorm = 0.0f;
     int dragModule = -1;

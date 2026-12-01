@@ -117,6 +117,9 @@ int main (int argc, char** argv)
     }
 
     // Option : activer le patch modulaire de départ  (--default-patch)
+    if (args.contains ("--studio-patch"))
+        if (auto* lhp = dynamic_cast<LocalHeartProcessor*> (proc.get()))
+            lhp->setPatch (lh::mod::Patch::makePreset (5));
     if (args.contains ("--default-patch"))
         if (auto* lhp = dynamic_cast<LocalHeartProcessor*> (proc.get()))
             lhp->setPatch (lh::mod::Patch::makeDefault());

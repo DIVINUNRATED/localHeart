@@ -61,6 +61,7 @@ Clique sur les **ailes** à droite des outils : une page « rack modulaire » s'
 - 13 modules : KEYS (tes notes), VCO, NOISE, LFO, ENV (ADSR), VCF (filtre), VCA, MIXER, TAPE (saturation), DELAY, REVERB, SCOPE, OUTPUT.
 - **Câbles** : glisse d'une prise à une autre (sortie orange vers entrée). Glisse depuis une entrée branchée pour reprendre le câble ; clic droit sur une prise pour la débrancher. Plusieurs câbles dans une entrée s'additionnent ; les boucles de feedback sont possibles.
 - **Potards** : glisser vers le haut / bas (Maj = précis), double-clic = valeur de départ. Les modules se déplacent par leur en-tête ; clic droit = dupliquer / supprimer.
+- 10 appareils « studio » illustrés : **TAPE** (écho à bande, bobines qui tournent), **SEQ-8** (séquenceur 8 pas calé sur FL), **SPECTRA** (bitcrusher), **COMP** (compresseur à vumètre), **XY** (pad : déplace le point rouge), **QUANT** (cale sur une gamme), **FX-467** (chorus / flanger / phaser), **CONSOLE** (4 voies à faders), **AMP** (ampli stéréo à 2 vumètres), **HE-1** (synthé mono complet, joue tes notes sans câble). Preset **Studio** : tout branché d'un coup.
 - Le patch **remplace le piano intégré** de la piste (pad ACTIF pour le couper) et il est **partagé avec la room**.
 
 ## Rooms

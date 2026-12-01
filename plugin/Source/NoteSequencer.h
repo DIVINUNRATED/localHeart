@@ -1,0 +1,137 @@
+#pragma once
+#include <juce_audio_basics/juce_audio_basics.h>
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <vector>
+
+namespace lh
+{
+struct SeqNote { int pitch; double start, len; int vel; };
+
+// Copie figée des notes d'une piste, lue par le thread audio.
+struct NoteSnapshot
+{
+    std::vector<SeqNote> notes;
+    double loopBeats = 16.0;
+};
+
+// Transforme les notes partagées en MIDI, en boucle, calé sur la position (ppq) de FL.
+class NoteSequencer
+{
+public:
+    void reset()
+    {
+        active.fill (0);
+        wasPlaying = false;
+        lastSnap = nullptr;
+    }
+
+    void process (const NoteSnapshot* snap, bool playing, double ppq0, double bpm,
+                  double sampleRate, int numSamples, juce::MidiBuffer& out)
+    {
+        if (! playing || snap == nullptr || bpm <= 0.0 || sampleRate <= 0.0)
+        {
+            if (wasPlaying) allOff (out, 0);
+            wasPlaying = false;
+            lastSnap = snap;
+            return;
+        }
+
+        const double beatsPerSample = bpm / (60.0 * sampleRate);
+        const double a = ppq0;
+        const double b = ppq0 + numSamples * beatsPerSample;
+        const double L = juce::jmax (0.25, snap->loopBeats);
+
+        // Saut de position (boucle de FL, clic dans la timeline…) : on coupe tout.
+        if (wasPlaying && std::abs (ppq0 - expectedPpq) > 1.0e-3)
+            allOff (out, 0);
+
+        // Notes modifiées : on relâche les hauteurs qui ne sont plus couvertes par une note.
+        if (wasPlaying && snap != lastSnap)
+        {
+            const double pos = std::fmod (std::fmod (a, L) + L, L);
+            for (int p = 0; p < 128; ++p)
+            {
+                if (active[(size_t) p] <= 0) continue;
+                bool covered = false;
+                for (auto& n : snap->notes)
+                {
+                    if (n.pitch != p || n.start >= L) continue;
+                    double rel = std::fmod (pos - n.start + L, L);
+                    if (rel < n.len) { covered = true; break; }
+                }
+                if (! covered)
+                {
+                    out.addEvent (juce::MidiMessage::noteOff (1, p), 0);
+                    active[(size_t) p] = 0;
+                }
+            }
+        }
+
+        auto sampleOf = [&] (double t)
+        {
+            return juce::jlimit (0, numSamples - 1, (int) ((t - a) / beatsPerSample));
+        };
+
+        // On collecte les événements du bloc, triés par temps (note-off avant note-on à temps égal)
+        events.clear();
+        for (auto& n : snap->notes)
+        {
+            if (n.start >= L) continue;
+            const double len = juce::jmin (n.len, L - 1.0e-4);
+            const double tOff = n.start + len;
+            for (double k = std::ceil ((a - n.start) / L - 1.0e-9); n.start + k * L < b; k += 1.0)
+                events.push_back ({ n.start + k * L, true, n.pitch, n.vel });
+            for (double k = std::ceil ((a - tOff) / L - 1.0e-9); tOff + k * L < b; k += 1.0)
+                events.push_back ({ tOff + k * L, false, n.pitch, 0 });
+        }
+
+        std::sort (events.begin(), events.end(), [] (const Ev& x, const Ev& y)
+        {
+            return x.time != y.time ? x.time < y.time : (! x.on && y.on);
+        });
+
+        for (auto& e : events)
+        {
+            auto& c = active[(size_t) e.pitch];
+            if (e.on)
+            {
+                out.addEvent (juce::MidiMessage::noteOn (1, e.pitch, (juce::uint8) e.vel), sampleOf (e.time));
+                ++c;
+            }
+            else if (c > 0)
+            {
+                --c;
+                out.addEvent (juce::MidiMessage::noteOff (1, e.pitch), sampleOf (e.time));
+            }
+        }
+
+        expectedPpq = b;
+        wasPlaying = true;
+        lastSnap = snap;
+    }
+
+    void allOff (juce::MidiBuffer& out, int sample)
+    {
+        for (int p = 0; p < 128; ++p)
+            if (active[(size_t) p] > 0)
+                out.addEvent (juce::MidiMessage::noteOff (1, p), sample);
+        out.addEvent (juce::MidiMessage::allNotesOff (1), sample);
+        active.fill (0);
+    }
+
+private:
+    struct Ev { double time; bool on; int pitch; int vel; };
+    std::vector<Ev> events; // réservé à l'avance pour ne pas allouer dans le thread audio
+
+public:
+    NoteSequencer() { events.reserve (4096); }
+
+private:
+    std::array<int, 128> active {};
+    bool wasPlaying = false;
+    double expectedPpq = 0.0;
+    const NoteSnapshot* lastSnap = nullptr;
+};
+} // namespace lh

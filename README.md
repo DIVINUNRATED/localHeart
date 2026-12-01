@@ -1,0 +1,116 @@
+# localHeart ♥ — prototype v0.1
+
+Bosser à plusieurs sur les mêmes pistes, chacun dans son FL Studio, en direct.
+
+- **Piano roll partagé** : chacun dessine, déplace et efface des notes, et l'autre le voit tout de suite. On voit aussi **la souris de l'autre**, avec son nom.
+- **Rack partagé** (1 instrument + 4 effets par piste) : quand quelqu'un charge un plugin ou tourne un bouton, ça arrive chez l'autre.
+- **Plugins que tu n'as pas** : le son est calculé chez celui qui les a, puis envoyé à l'autre. Pendant la lecture, il est calé pile sur ton FL, donc **sans latence ressentie**.
+- **Présence** : en haut du plugin, tu vois qui est connecté et ce qu'il fait (« Piano roll · Lead », « Plugin Serum · Lead »…).
+
+```
+ FL de toi (Mac)                                   FL de ton pote (Windows)
+ ┌ localHeart « Lead » ┐                            ┌ localHeart « Lead » ┐
+ │ piano roll partagé  │ ◄──── serveur localHeart ──► │ piano roll partagé  │
+ │ rack : Serum, Valhalla│     (sur ton Mac + ngrok) │ rack : ⚠ Serum absent │
+ └─────────────────────┘                            │  → son rendu chez toi │
+                                                    └─────────────────────┘
+```
+
+---
+
+## Tester aujourd'hui
+
+### 1. Toi (Mac) : lancer le serveur
+
+Double-clique **`lancer-serveur.command`**. Une adresse s'affiche, du genre :
+
+```
+wss://quelque-chose.ngrok-free.dev
+```
+
+Envoie-la à ton pote. **Laisse la fenêtre ouverte** pendant toute la session.
+
+### 2. Toi (Mac) : ouvrir le plugin dans FL
+
+Le plugin est **déjà installé** sur ton Mac (VST3 + AU).
+
+1. Dans FL : *Options → Manage plugins → Find more plugins*, pour que FL voie **localHeart**.
+2. Ajoute **localHeart** dans le Channel Rack, comme un instrument.
+3. Dans le plugin :
+   - **Serveur** : l'adresse `wss://…`
+   - **Salon** : un nom commun, par exemple `studio`
+   - **Pseudo** : ton nom
+   - puis clique **Connecter**.
+4. Clique **Scanner mes plugins**, une seule fois. Ça peut prendre quelques minutes. *Sauvegarde ton projet avant* : un plugin mal fichu peut faire planter le scan.
+
+### 3. Ton pote (Windows) : installer le plugin
+
+Le plugin doit être compilé sur Windows. Deux options :
+
+**A. Il le compile lui-même** (environ 30 min la première fois)
+1. Installer **Visual Studio 2022 Build Tools** en cochant « Développement Desktop en C++ », puis **CMake** et **Git**.
+2. Copier le dossier `localHeart/plugin` sur son PC et double-cliquer **`build-windows.bat`**.
+3. Copier `localHeart.vst3` (le chemin s'affiche à la fin) dans `C:\Program Files\Common Files\VST3`.
+
+**B. GitHub le compile pour vous** : mettez le dossier `localHeart` sur un dépôt GitHub (privé, c'est très bien). Le fichier `.github/workflows/build.yml` compile la version Windows et la version Mac automatiquement. Le VST3 se télécharge ensuite dans l'onglet *Actions*.
+
+Ensuite, même étape 2 que toi, avec la même adresse et le même salon.
+
+### 4. Bosser ensemble
+
+- **Même nom de piste = même piste.** Si tu nommes ta piste `Lead` (champ *Piste*) et que ton pote met aussi `Lead`, vous éditez la même chose. Pour faire plusieurs pistes, ajoutez plusieurs localHeart avec des noms différents (`Lead`, `Basse`, `Drums`…).
+- **Rack** : *+ Choisir…* pour charger un plugin, **Ouvrir** pour voir son interface, **X** pour le retirer.
+- **Piano roll** :
+  - clic pour créer une note,
+  - glisser pour la déplacer,
+  - tirer le bord droit pour changer sa longueur,
+  - clic droit ou double-clic pour l'effacer.
+- **Couleurs** : chaque note a la couleur de celui qui l'a posée.
+- **Lecture** : mets FL en mode **SONG** et appuie sur Play. *En mode PATTERN, FL fait boucler la lecture sur la longueur du pattern, donc une boucle de 4 mesures ne jouerait que sa 1re mesure.*
+
+---
+
+## Ce qui est synchronisé / ce qui ne l'est pas (v0.1)
+
+| Synchronisé en direct | Pas (encore) synchronisé |
+|---|---|
+| Notes du piano roll **localHeart** | Notes du piano roll de FL : elles jouent l'instrument du rack, mais chez toi uniquement |
+| Instrument + 4 effets du rack, leurs boutons, leurs presets (envoyés à la fermeture de la fenêtre du plugin) | Playlist, mixer FL, automations FL |
+| Longueur de boucle (1 à 8 mesures) | Plugins natifs FL (Sytrus, FLEX, Fruity…) : ce ne sont pas des fichiers VST, le rack ne peut pas les charger |
+| Présence : qui est là, ce qu'il fait, sa souris dans le piano roll | Jouer en live au clavier sur un plugin que tu n'as pas |
+
+**Comment marche le son des plugins manquants :** celui qui a les plugins calcule la boucle complète de la piste en arrière-plan, sur des copies de ses plugins, donc sans gêner ce qu'il entend. Il l'envoie (environ 400 Ko par 2 secondes de boucle). Chez l'autre, la boucle est jouée calée sur sa propre lecture FL. Après chaque modif, le nouveau son arrive en moins d'une seconde.
+
+**Autres limites connues :**
+- En cas de conflit (deux personnes qui touchent la même note au même instant), c'est le serveur qui tranche : tout le monde finit avec la même version.
+- Les modifs faites hors ligne sont remplacées par la version du salon à la reconnexion.
+- Pas de mot de passe : quiconque a l'adresse + le nom du salon peut entrer. Choisis un nom de salon peu évident.
+- Le serveur garde l'état des salons dans `server/data/`, donc tout est retrouvé si tu le relances.
+
+---
+
+## Structure
+
+```
+localHeart/
+├── lancer-serveur.command   ← serveur + tunnel en 1 double-clic (Mac)
+├── server/server.js         ← serveur de session (Node.js)
+├── plugin/                  ← le plugin (C++ / JUCE 8, VST3 + AU)
+│   ├── Source/Session.*         connexion, état partagé, résolution des conflits
+│   ├── Source/PluginProcessor.* rack de plugins, lecture des notes, son distant
+│   ├── Source/PluginEditor.*    interface, piano roll partagé, présence
+│   ├── Source/LoopRenderer.*    rendu de la boucle pour les autres
+│   ├── Source/WebSocketClient_* réseau (macOS : NSURLSession, Windows : WinHTTP)
+│   ├── Tests/lhtest.cpp         banc de test sans FL (2 « faux » participants)
+│   └── build-windows.bat
+└── .github/workflows/build.yml  ← compilation automatique Mac + Windows
+```
+
+### Recompiler sur Mac
+
+```bash
+cmake -S plugin -B ~/localHeart-build -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build ~/localHeart-build --target localHeart_VST3 localHeart_AU
+```
+
+Le plugin est copié automatiquement dans `~/Library/Audio/Plug-Ins`.

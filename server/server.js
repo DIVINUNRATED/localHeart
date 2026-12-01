@@ -1,0 +1,252 @@
+// localHeart — serveur de session collaborative
+// Garde l'état partagé de chaque salon (pistes, notes, rack de plugins)
+// et relaie les modifs, la présence et l'audio rendu entre les participants.
+//
+// Lancement :  node server.js [port]      (port par défaut : 8787)
+
+'use strict';
+const http = require('http');
+const fs = require('fs');
+const path = require('path');
+const { WebSocketServer } = require('ws');
+
+const PORT = parseInt(process.argv[2] || process.env.PORT || '8787', 10);
+const DATA_DIR = path.join(__dirname, 'data');
+const SLOT_COUNT = 5; // slot 0 = instrument, 1..4 = effets
+
+fs.mkdirSync(DATA_DIR, { recursive: true });
+
+const COLORS = ['#ff4d6d', '#4dabff', '#5be37d', '#ffc14d', '#c77dff', '#4de3d6', '#ff8a4d', '#f0f0f0'];
+
+/** rooms: code -> { code, users: Map<id, user>, tracks: {}, avail: {track: Set<id>}, needs: {track: Map<id,{bpm,sr}>} } */
+const rooms = new Map();
+let nextUserId = 1;
+
+function safeName(s) { return String(s || '').replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 64) || 'room'; }
+
+function loadRoom(code) {
+  const r = { code, users: new Map(), tracks: {}, avail: {}, needs: {}, saveTimer: null };
+  try {
+    const raw = fs.readFileSync(path.join(DATA_DIR, safeName(code) + '.json'), 'utf8');
+    const saved = JSON.parse(raw);
+    if (saved && saved.tracks) r.tracks = saved.tracks;
+    log(`[${code}] état rechargé depuis le disque (${Object.keys(r.tracks).length} piste(s))`);
+  } catch (_) { /* nouveau salon */ }
+  return r;
+}
+
+function getRoom(code) {
+  if (!rooms.has(code)) rooms.set(code, loadRoom(code));
+  return rooms.get(code);
+}
+
+function scheduleSave(room) {
+  if (room.saveTimer) return;
+  room.saveTimer = setTimeout(() => {
+    room.saveTimer = null;
+    fs.writeFile(path.join(DATA_DIR, safeName(room.code) + '.json'),
+      JSON.stringify({ tracks: room.tracks }), () => {});
+  }, 2000);
+}
+
+function log(...a) { console.log(new Date().toISOString().slice(11, 19), ...a); }
+
+function ensureTrack(room, id) {
+  if (!room.tracks[id]) {
+    room.tracks[id] = { id, loopBeats: 16, notes: {}, slots: new Array(SLOT_COUNT).fill(null) };
+  }
+  return room.tracks[id];
+}
+
+function publicUser(u) { return { id: u.id, name: u.name, color: u.color, focus: u.focus, track: u.track, cursor: u.cursor }; }
+
+function send(ws, obj) { if (ws.readyState === 1) ws.send(JSON.stringify(obj)); }
+function broadcast(room, obj, exceptId) {
+  const s = JSON.stringify(obj);
+  for (const u of room.users.values()) if (u.id !== exceptId && u.ws.readyState === 1) u.ws.send(s);
+}
+
+// Applique une opération à l'état du salon. Renvoie l'id de piste touchée (ou null si op invalide).
+function applyOp(room, op, fromId) {
+  if (!op || typeof op.track !== 'string' || !op.track) return null;
+  const tr = ensureTrack(room, op.track);
+  switch (op.type) {
+    case 'track': // création / déclaration de piste
+      break;
+    case 'note_set':
+      if (!op.note || !op.note.id) return null;
+      tr.notes[op.note.id] = op.note;
+      break;
+    case 'note_del':
+      delete tr.notes[op.id];
+      break;
+    case 'loop_len':
+      tr.loopBeats = Math.max(1, Math.min(128, Number(op.beats) || 16));
+      break;
+    case 'slot_set': {
+      const i = op.idx | 0;
+      if (i < 0 || i >= SLOT_COUNT) return null;
+      tr.slots[i] = op.plugin ? { plugin: op.plugin, state: op.state || null, params: {}, by: fromId } : null;
+      break;
+    }
+    case 'slot_state': {
+      const s = tr.slots[op.idx | 0];
+      if (!s) return null;
+      s.state = op.state || null;
+      s.params = {};
+      break;
+    }
+    case 'param': {
+      const s = tr.slots[op.idx | 0];
+      if (!s) return null;
+      s.params[String(op.p)] = Number(op.v);
+      break;
+    }
+    default:
+      return null;
+  }
+  scheduleSave(room);
+  return op.track;
+}
+
+// --- Rendu des plugins manquants -----------------------------------------
+// Pour chaque piste, "avail" = participants qui ont tous les plugins de la piste.
+// "needs" = participants à qui il en manque et qui veulent recevoir le son rendu.
+function pickRenderer(room, track) {
+  const set = room.avail[track];
+  if (!set) return null;
+  for (const u of room.users.values()) if (set.has(u.id)) return u; // ordre d'arrivée
+  return null;
+}
+
+function dispatchRenderJobs(room, track) {
+  const needs = room.needs[track];
+  if (!needs || needs.size === 0) return;
+  const r = pickRenderer(room, track);
+  for (const [uid, req] of needs) {
+    const u = room.users.get(uid);
+    if (!u) { needs.delete(uid); continue; }
+    send(u.ws, { t: 'renderer', track, id: r ? r.id : null, name: r ? r.name : null });
+    if (r && r.id !== uid) send(r.ws, { t: 'render_job', track, for: uid, bpm: req.bpm, sr: req.sr });
+    if (process.env.LH_DEBUG) log(`[${room.code}] rendu « ${track} » pour ${u.name} -> ${r ? r.name : 'personne'}`);
+  }
+}
+
+// --- Serveur ----------------------------------------------------------------
+const httpServer = http.createServer((req, res) => {
+  const summary = [...rooms.values()].map(r => ({ room: r.code, users: [...r.users.values()].map(u => u.name), tracks: Object.keys(r.tracks) }));
+  res.writeHead(200, { 'content-type': 'application/json; charset=utf-8' });
+  res.end(JSON.stringify({ app: 'localHeart', ok: true, rooms: summary }, null, 2));
+});
+
+const wss = new WebSocketServer({ server: httpServer, maxPayload: 128 * 1024 * 1024 });
+
+wss.on('connection', (ws, req) => {
+  let room = null;
+  let me = null;
+  ws.isAlive = true;
+  ws.on('pong', () => { ws.isAlive = true; });
+
+  ws.on('message', (data, isBinary) => {
+    if (isBinary) {
+      if (process.env.LH_DEBUG) log(`binaire reçu ${data.length} octets de ${me ? me.name : "?"}`);
+      // Trame binaire : [u32 LE longueur JSON][JSON][données]
+      if (!room || !me || data.length < 4) return;
+      const len = data.readUInt32LE(0);
+      if (len > data.length - 4) return;
+      let hdr;
+      try { hdr = JSON.parse(data.subarray(4, 4 + len).toString('utf8')); } catch (_) { return; }
+      const target = room.users.get(hdr.to);
+      if (!target) return;
+      hdr.from = me.id;
+      const h = Buffer.from(JSON.stringify(hdr), 'utf8');
+      const out = Buffer.alloc(4 + h.length + (data.length - 4 - len));
+      out.writeUInt32LE(h.length, 0);
+      h.copy(out, 4);
+      data.copy(out, 4 + h.length, 4 + len);
+      if (target.ws.readyState === 1) target.ws.send(out, { binary: true });
+      log(`[${room.code}] son rendu « ${hdr.track} » ${me.name} -> ${target.name} (${Math.round(out.length / 1024)} Ko)`);
+      return;
+    }
+
+    let msg;
+    try { msg = JSON.parse(data.toString('utf8')); } catch (_) { return; }
+
+    if (msg.t === 'hello') {
+      if (room) return;
+      room = getRoom(String(msg.room || 'default').slice(0, 64));
+      const usedColors = new Set([...room.users.values()].map(u => u.color));
+      const color = msg.color || COLORS.find(c => !usedColors.has(c)) || COLORS[nextUserId % COLORS.length];
+      me = { id: 'u' + (nextUserId++), name: String(msg.name || 'Anonyme').slice(0, 32), color, focus: '', track: '', cursor: null, ws };
+      room.users.set(me.id, me);
+      send(ws, { t: 'welcome', you: publicUser(me), users: [...room.users.values()].map(publicUser), state: { tracks: room.tracks } });
+      broadcast(room, { t: 'user_join', user: publicUser(me) }, me.id);
+      log(`[${room.code}] + ${me.name} (${me.id}) — ${room.users.size} connecté(s)`);
+      return;
+    }
+    if (!room || !me) return;
+
+    switch (msg.t) {
+      case 'op': {
+        const track = applyOp(room, msg.op, me.id);
+        if (track === null) return;
+        // Renvoyé à TOUT LE MONDE (y compris l'auteur) : l'ordre du serveur fait foi.
+        broadcast(room, { t: 'op', from: me.id, seq: msg.seq, op: msg.op });
+        dispatchRenderJobs(room, track);
+        break;
+      }
+      case 'presence':
+        me.focus = String(msg.focus || '').slice(0, 120);
+        me.track = String(msg.track || '').slice(0, 64);
+        me.cursor = msg.cursor || null;
+        broadcast(room, { t: 'presence', id: me.id, focus: me.focus, track: me.track, cursor: me.cursor }, me.id);
+        break;
+      case 'avail': {
+        if (process.env.LH_DEBUG) log(`[${room.code}] ${me.name} avail « ${msg.track} » = ${msg.ok}`);
+        const set = room.avail[msg.track] || (room.avail[msg.track] = new Set());
+        if (msg.ok) set.add(me.id); else set.delete(me.id);
+        if (msg.ok && room.needs[msg.track]) room.needs[msg.track].delete(me.id);
+        dispatchRenderJobs(room, msg.track);
+        break;
+      }
+      case 'render_request': {
+        const needs = room.needs[msg.track] || (room.needs[msg.track] = new Map());
+        needs.set(me.id, { bpm: Number(msg.bpm) || 120, sr: Number(msg.sr) || 48000 });
+        dispatchRenderJobs(room, msg.track);
+        break;
+      }
+      case 'render_cancel':
+        if (room.needs[msg.track]) room.needs[msg.track].delete(me.id);
+        break;
+      case 'chat':
+        broadcast(room, { t: 'chat', id: me.id, name: me.name, text: String(msg.text || '').slice(0, 500) });
+        break;
+    }
+  });
+
+  ws.on('close', () => {
+    if (!room || !me) return;
+    room.users.delete(me.id);
+    const touched = [];
+    for (const [tr, set] of Object.entries(room.avail)) if (set.delete(me.id)) touched.push(tr);
+    for (const needs of Object.values(room.needs)) needs.delete(me.id);
+    broadcast(room, { t: 'user_leave', id: me.id });
+    for (const tr of touched) dispatchRenderJobs(room, tr);
+    log(`[${room.code}] - ${me.name} (${me.id}) — ${room.users.size} connecté(s)`);
+  });
+});
+
+// Ping régulier pour garder les connexions ouvertes (tunnels, box internet…)
+setInterval(() => {
+  for (const ws of wss.clients) {
+    if (!ws.isAlive) { ws.terminate(); continue; }
+    ws.isAlive = false;
+    try { ws.ping(); } catch (_) {}
+  }
+}, 20000);
+
+httpServer.listen(PORT, () => {
+  log(`localHeart serveur prêt sur le port ${PORT}`);
+  log(`Local :      ws://localhost:${PORT}`);
+  log(`Pour ton pote : lance un tunnel (voir README) et donne-lui l'adresse.`);
+});

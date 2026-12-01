@@ -1,0 +1,20 @@
+# Compile localHeart pour Mac et Windows à chaque push (onglet "Actions" de GitHub).
+# Les plugins compilés se téléchargent dans les "Artifacts" du run.
+name: build
+on: [push, workflow_dispatch]
+jobs:
+  build:
+    strategy:
+      matrix:
+        os: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure
+        run: cmake -S plugin -B build -DCMAKE_BUILD_TYPE=Release
+      - name: Build
+        run: cmake --build build --config Release --target localHeart_VST3
+      - uses: actions/upload-artifact@v4
+        with:
+          name: localHeart-${{ runner.os }}
+          path: build/localHeart_artefacts/Release/VST3/

@@ -1,0 +1,724 @@
+#include "PluginProcessor.h"
+#include "PluginEditor.h"
+
+//==============================================================================
+struct LocalHeartProcessor::ParamWatcher final : public juce::AudioProcessorParameter::Listener
+{
+    ParamWatcher (LocalHeartProcessor& o, int s) : owner (o), slot (s) {}
+    void parameterValueChanged (int index, float value) override { owner.hostedParamChanged (slot, index, value); }
+    void parameterGestureChanged (int, bool) override {}
+    LocalHeartProcessor& owner;
+    int slot;
+};
+
+namespace
+{
+    void dbg (const juce::String& s)
+    {
+        static const bool on = juce::SystemStats::getEnvironmentVariable ("LOCALHEART_DEBUG", {}) == "1";
+        if (on) std::cerr << "[localHeart] " << s << std::endl;
+    }
+
+    class HostedPluginWindow final : public juce::DocumentWindow
+    {
+    public:
+        HostedPluginWindow (juce::AudioPluginInstance& inst, const juce::String& title, std::function<void()> onClose)
+            : DocumentWindow (title, juce::Colour (0xff1b1d22), DocumentWindow::closeButton), closeFn (std::move (onClose))
+        {
+            setUsingNativeTitleBar (true);
+            if (auto* ed = inst.createEditorIfNeeded())
+                setContentOwned (ed, true);
+            else
+                setContentOwned (new juce::GenericAudioProcessorEditor (inst), true);
+            setResizable (false, false);
+            centreWithSize (getWidth(), getHeight());
+            setVisible (true);
+            setAlwaysOnTop (true);
+            toFront (true);
+        }
+
+        void closeButtonPressed() override
+        {
+            // Appelé de façon asynchrone : la fenêtre est détruite par son propriétaire.
+            auto fn = closeFn;
+            juce::MessageManager::callAsync ([fn] { if (fn) fn(); });
+        }
+
+    private:
+        std::function<void()> closeFn;
+    };
+
+    juce::String defaultTrackName()
+    {
+        static const char* names[] = { "Lead", "Basse", "Drums", "Pad", "Keys", "Pluck", "Vox", "FX" };
+        return juce::String (names[juce::Random::getSystemRandom().nextInt (8)]) + "-"
+             + juce::String (juce::Random::getSystemRandom().nextInt (900) + 100);
+    }
+}
+
+//==============================================================================
+LocalHeartProcessor::LocalHeartProcessor()
+    : AudioProcessor (BusesProperties().withOutput ("Output", juce::AudioChannelSet::stereo(), true)),
+      renderer (*library)
+{
+    trackId = defaultTrackName();
+    session->ensureTrack (trackId);
+    session->addListener (this);
+    rebuildNotes();
+    startTimerHz (30);
+}
+
+LocalHeartProcessor::~LocalHeartProcessor()
+{
+    stopTimer();
+    session->removeListener (this);
+    for (int i = 0; i < lh::kNumSlots; ++i)
+        clearSlot (i);
+}
+
+//==============================================================================
+bool LocalHeartProcessor::isBusesLayoutSupported (const BusesLayout& layouts) const
+{
+    return layouts.getMainOutputChannelSet() == juce::AudioChannelSet::stereo();
+}
+
+void LocalHeartProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
+{
+    const bool srChanged = sampleRate != currentSampleRate;
+    currentSampleRate = sampleRate;
+    currentBlockSize = samplesPerBlock;
+    work.setSize (32, juce::jmax (samplesPerBlock, 4096));
+    sequencer.reset();
+
+    const juce::ScopedLock sl (chainLock);
+    for (auto& s : live)
+        if (s.instance != nullptr)
+            s.instance->prepareToPlay (sampleRate, samplesPerBlock);
+
+    if (srChanged)
+        needAvailRefresh = true; // traité par le timer (thread message)
+}
+
+void LocalHeartProcessor::releaseResources()
+{
+    const juce::ScopedLock sl (chainLock);
+    for (auto& s : live)
+        if (s.instance != nullptr)
+            s.instance->releaseResources();
+}
+
+void LocalHeartProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi)
+{
+    juce::ScopedNoDenormals noDenormals;
+    const int n = buffer.getNumSamples();
+    buffer.clear();
+
+    bool playing = false;
+    double ppq = 0.0, bpm = 120.0;
+    if (auto* ph = getPlayHead())
+        if (auto pos = ph->getPosition())
+        {
+            playing = pos->getIsPlaying();
+            if (auto p = pos->getPpqPosition()) ppq = *p;
+            if (auto b = pos->getBpm()) bpm = *b;
+        }
+    playingNow = playing;
+    ppqNow = ppq;
+    bpmNow = bpm;
+
+    genMidi.clear();
+    sequencer.process (audioNotes.load(), playing, ppq, bpm, currentSampleRate, n, genMidi);
+    genMidi.addEvents (midi, 0, n, 0); // les notes de FL passent aussi (en local seulement)
+    midi.clear();
+
+    if (useRemote.load())
+    {
+        playRemote (buffer, n, playing, ppq, bpm);
+        return;
+    }
+
+    const juce::ScopedTryLock sl (chainLock);
+    if (! sl.isLocked()) return;
+
+    if (work.getNumSamples() < n)
+        work.setSize (work.getNumChannels(), n, false, false, true);
+    work.clear();
+
+    bool first = true;
+    for (auto& s : live)
+    {
+        if (s.instance == nullptr) continue;
+        auto& inst = *s.instance;
+        inst.setPlayHead (getPlayHead());
+        const int ch = juce::jlimit (1, work.getNumChannels(),
+                                     juce::jmax (inst.getTotalNumInputChannels(), inst.getTotalNumOutputChannels()));
+        juce::AudioBuffer<float> view (work.getArrayOfWritePointers(), ch, n);
+        emptyMidi.clear();
+        inst.processBlock (view, first ? genMidi : emptyMidi);
+        first = false;
+    }
+
+    buffer.copyFrom (0, 0, work, 0, 0, n);
+    buffer.copyFrom (1, 0, work, 1, 0, n);
+}
+
+void LocalHeartProcessor::playRemote (juce::AudioBuffer<float>& buffer, int n, bool playing, double ppq, double bpm)
+{
+    auto* rl = remoteLoop.load();
+    if (rl == nullptr || ! playing) return;
+
+    const int N = rl->audio.getNumSamples();
+    if (N < 2) return;
+    const double L = rl->loopBeats;
+    const double beatsPerSample = bpm / (60.0 * currentSampleRate);
+    auto* l = rl->audio.getReadPointer (0);
+    auto* r = rl->audio.getReadPointer (1);
+    auto* outL = buffer.getWritePointer (0);
+    auto* outR = buffer.getWritePointer (1);
+
+    for (int i = 0; i < n; ++i)
+    {
+        double beat = std::fmod (std::fmod (ppq + i * beatsPerSample, L) + L, L);
+        double pos = beat / L * N;
+        int i0 = juce::jlimit (0, N - 1, (int) pos);
+        int i1 = (i0 + 1) % N;
+        float f = (float) (pos - i0);
+        outL[i] = l[i0] + f * (l[i1] - l[i0]);
+        outR[i] = r[i0] + f * (r[i1] - r[i0]);
+    }
+}
+
+//==============================================================================
+void LocalHeartProcessor::rebuildNotes()
+{
+    auto& t = getTrack();
+    auto snap = std::make_shared<lh::NoteSnapshot>();
+    snap->loopBeats = t.loopBeats;
+    snap->notes.reserve (t.notes.size());
+    for (auto& [id, n] : t.notes)
+        snap->notes.push_back ({ n.pitch, n.start, n.len, n.vel });
+
+    noteKeep.push_back (snap);
+    audioNotes.store (snap.get());
+    while (noteKeep.size() > 16)
+        noteKeep.erase (noteKeep.begin());
+}
+
+void LocalHeartProcessor::clearSlot (int i)
+{
+    auto& s = live[(size_t) i];
+    s.window.reset();
+    std::unique_ptr<juce::AudioPluginInstance> old;
+    {
+        const juce::ScopedLock sl (chainLock);
+        old = std::move (s.instance);
+    }
+    if (old != nullptr && s.watcher != nullptr)
+        for (auto* p : old->getParameters())
+            p->removeListener (s.watcher.get());
+    s.watcher.reset();
+    s.missing = false;
+    old.reset();
+}
+
+void LocalHeartProcessor::installInstance (int i, std::unique_ptr<juce::AudioPluginInstance> inst)
+{
+    clearSlot (i);
+    auto& s = live[(size_t) i];
+    inst->enableAllBuses();
+    inst->prepareToPlay (currentSampleRate, currentBlockSize);
+    s.watcher = std::make_unique<ParamWatcher> (*this, i);
+    for (auto* p : inst->getParameters())
+        p->addListener (s.watcher.get());
+
+    const juce::ScopedLock sl (chainLock);
+    s.instance = std::move (inst);
+}
+
+void LocalHeartProcessor::rebuildSlot (int i)
+{
+    auto& slot = getTrack().slots[(size_t) i];
+    if (! slot.used)
+    {
+        clearSlot (i);
+        return;
+    }
+
+    juce::PluginDescription desc;
+    if (! library->findMatch (slot.plugin, desc))
+    {
+        clearSlot (i);
+        live[(size_t) i].missing = true;
+        return;
+    }
+
+    juce::String err;
+    auto inst = library->create (desc, currentSampleRate, currentBlockSize, err);
+    if (inst == nullptr)
+    {
+        clearSlot (i);
+        live[(size_t) i].missing = true;
+        return;
+    }
+
+    juce::MemoryBlock mb;
+    if (slot.state.isNotEmpty() && mb.fromBase64Encoding (slot.state))
+        inst->setStateInformation (mb.getData(), (int) mb.getSize());
+
+    auto params = inst->getParameters();
+    for (auto& [p, v] : slot.params)
+        if (juce::isPositiveAndBelow (p, params.size()))
+            params[p]->setValue (v);
+
+    installInstance (i, std::move (inst));
+}
+
+void LocalHeartProcessor::rebuildAll()
+{
+    for (int i = 0; i < lh::kNumSlots; ++i)
+        rebuildSlot (i);
+    rebuildNotes();
+    updateAvailability (true);
+    sendChangeMessage();
+}
+
+LocalHeartProcessor::SlotStatus LocalHeartProcessor::getSlotStatus (int i) const
+{
+    auto& s = live[(size_t) i];
+    if (s.instance != nullptr) return SlotStatus::local;
+    if (s.missing) return SlotStatus::missing;
+    return SlotStatus::empty;
+}
+
+void LocalHeartProcessor::updateAvailability (bool forceRequest)
+{
+    auto& t = getTrack();
+    bool anyUsed = false, anyMissing = false;
+    for (int i = 0; i < lh::kNumSlots; ++i)
+    {
+        if (! t.slots[(size_t) i].used) continue;
+        anyUsed = true;
+        if (live[(size_t) i].instance == nullptr) anyMissing = true;
+    }
+
+    const bool wasRemote = useRemote.load();
+    useRemote = anyMissing;
+    if (! anyMissing) { remoteLoop.store (nullptr); rendererName.clear(); }
+
+    auto msg = [&] (const char* type)
+    {
+        auto* o = new juce::DynamicObject();
+        o->setProperty ("t", type);
+        o->setProperty ("track", trackId);
+        return o;
+    };
+
+    { auto* o = msg ("avail"); o->setProperty ("ok", anyUsed && ! anyMissing); session->sendMessage (juce::var (o)); }
+
+    if (anyMissing && (forceRequest || ! wasRemote || std::abs (requestedBpm - bpmNow.load()) > 0.01))
+    {
+        requestedBpm = bpmNow.load();
+        auto* o = msg ("render_request");
+        o->setProperty ("bpm", requestedBpm);
+        o->setProperty ("sr", currentSampleRate);
+        session->sendMessage (juce::var (o));
+        renderStatus = juce::String::fromUTF8 ("Plugins manquants : en attente du son de l'hôte…");
+    }
+    else if (! anyMissing && wasRemote)
+    {
+        session->sendMessage (juce::var (msg ("render_cancel")));
+        renderStatus.clear();
+    }
+}
+
+//==============================================================================
+void LocalHeartProcessor::trackChanged (const lh::Change& c)
+{
+    switch (c.kind)
+    {
+        case lh::ChangeKind::notes:
+        case lh::ChangeKind::loopLen:
+            rebuildNotes();
+            break;
+
+        case lh::ChangeKind::slot:
+            if (! c.local)
+            {
+                rebuildSlot (c.idx);
+                updateAvailability();
+            }
+            break;
+
+        case lh::ChangeKind::slotState:
+            if (! c.local)
+                if (auto* inst = live[(size_t) c.idx].instance.get())
+                {
+                    juce::MemoryBlock mb;
+                    if (mb.fromBase64Encoding (getTrack().slots[(size_t) c.idx].state))
+                    {
+                        applyingRemote = true;
+                        inst->setStateInformation (mb.getData(), (int) mb.getSize());
+                        applyingRemote = false;
+                    }
+                }
+            break;
+
+        case lh::ChangeKind::param:
+            if (! c.local)
+                applyRemoteParam (c.idx, c.param, c.value);
+            break;
+
+        case lh::ChangeKind::reset:
+            rebuildAll();
+            return;
+    }
+    sendChangeMessage();
+}
+
+void LocalHeartProcessor::sessionOnline()
+{
+    updateAvailability (true);
+}
+
+//==============================================================================
+void LocalHeartProcessor::setTrackId (const juce::String& newIdRaw)
+{
+    auto newId = newIdRaw.trim();
+    if (newId.isEmpty() || newId == trackId) return;
+
+    lh::Track current = getTrack();
+    trackId = newId;
+
+    if (session->getTrack (newId) != nullptr)
+    {
+        rebuildAll(); // on rejoint une piste existante
+    }
+    else
+    {
+        // Nouvelle piste : on y publie le contenu actuel
+        current.id = newId;
+        for (int i = 0; i < lh::kNumSlots; ++i)
+            if (current.slots[(size_t) i].used && live[(size_t) i].instance != nullptr)
+            {
+                current.slots[(size_t) i].state = stateOf (i);
+                current.slots[(size_t) i].params.clear();
+            }
+        session->publishTrack (current);
+    }
+    updateAvailability (true);
+    sendChangeMessage();
+}
+
+void LocalHeartProcessor::setNote (const lh::Note& n)
+{
+    auto* o = new juce::DynamicObject();
+    o->setProperty ("type", "note_set");
+    o->setProperty ("track", trackId);
+    o->setProperty ("note", n.toVar());
+    session->submit (juce::var (o));
+}
+
+void LocalHeartProcessor::deleteNote (const juce::String& noteId)
+{
+    auto* o = new juce::DynamicObject();
+    o->setProperty ("type", "note_del");
+    o->setProperty ("track", trackId);
+    o->setProperty ("id", noteId);
+    session->submit (juce::var (o));
+}
+
+void LocalHeartProcessor::setLoopBeats (double beats)
+{
+    auto* o = new juce::DynamicObject();
+    o->setProperty ("type", "loop_len");
+    o->setProperty ("track", trackId);
+    o->setProperty ("beats", beats);
+    session->submit (juce::var (o));
+}
+
+juce::String LocalHeartProcessor::stateOf (int i) const
+{
+    auto* inst = live[(size_t) i].instance.get();
+    if (inst == nullptr) return {};
+    juce::MemoryBlock mb;
+    inst->getStateInformation (mb);
+    return mb.toBase64Encoding();
+}
+
+void LocalHeartProcessor::loadPlugin (int i, const juce::PluginDescription& desc)
+{
+    juce::String err;
+    auto inst = library->create (desc, currentSampleRate, currentBlockSize, err);
+    if (inst == nullptr)
+    {
+        juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "localHeart",
+                                                "Impossible de charger " + desc.name + "\n" + err);
+        return;
+    }
+
+    installInstance (i, std::move (inst));
+
+    auto* o = new juce::DynamicObject();
+    o->setProperty ("type", "slot_set");
+    o->setProperty ("track", trackId);
+    o->setProperty ("idx", i);
+    o->setProperty ("plugin", lh::PluginLibrary::describe (desc));
+    o->setProperty ("state", stateOf (i));
+    o->setProperty ("by", session->getMyId());
+    session->submit (juce::var (o));
+
+    updateAvailability();
+    openPluginWindow (i);
+    sendChangeMessage();
+}
+
+void LocalHeartProcessor::removePlugin (int i)
+{
+    clearSlot (i);
+    auto* o = new juce::DynamicObject();
+    o->setProperty ("type", "slot_set");
+    o->setProperty ("track", trackId);
+    o->setProperty ("idx", i);
+    o->setProperty ("plugin", juce::var());
+    session->submit (juce::var (o));
+    updateAvailability();
+    sendChangeMessage();
+}
+
+void LocalHeartProcessor::pushFullState (int i)
+{
+    if (live[(size_t) i].instance == nullptr) return;
+    auto* o = new juce::DynamicObject();
+    o->setProperty ("type", "slot_state");
+    o->setProperty ("track", trackId);
+    o->setProperty ("idx", i);
+    o->setProperty ("state", stateOf (i));
+    session->submit (juce::var (o));
+}
+
+void LocalHeartProcessor::openPluginWindow (int i)
+{
+    auto& s = live[(size_t) i];
+    if (s.instance == nullptr) return;
+    if (s.window != nullptr) { s.window->toFront (true); return; }
+
+    auto title = trackId + juce::String::fromUTF8 (" · ") + s.instance->getName();
+    s.window = std::make_unique<HostedPluginWindow> (*s.instance, title, [this, i]
+    {
+        live[(size_t) i].window.reset();
+        pushFullState (i); // à la fermeture, on envoie l'état complet (presets, etc.)
+    });
+
+    session->setPresence ("Plugin " + s.instance->getName() + juce::String::fromUTF8 (" · ") + trackId, trackId, false, 0, 0);
+}
+
+//==============================================================================
+void LocalHeartProcessor::hostedParamChanged (int slot, int paramIndex, float value)
+{
+    if (applyingRemote && juce::MessageManager::existsAndIsCurrentThread()) return;
+    const juce::ScopedLock sl (paramLock);
+    paramOut[{ slot, paramIndex }] = value;
+}
+
+void LocalHeartProcessor::applyRemoteParam (int slot, int paramIndex, float value)
+{
+    auto* inst = live[(size_t) slot].instance.get();
+    if (inst == nullptr) return;
+    auto params = inst->getParameters();
+    if (! juce::isPositiveAndBelow (paramIndex, params.size())) return;
+    applyingRemote = true;
+    params[paramIndex]->setValueNotifyingHost (value);
+    applyingRemote = false;
+}
+
+void LocalHeartProcessor::timerCallback()
+{
+    // 1) Paramètres touchés dans les fenêtres des plugins -> les autres
+    std::map<std::pair<int, int>, float> out;
+    {
+        const juce::ScopedLock sl (paramLock);
+        out.swap (paramOut);
+    }
+    for (auto& [key, v] : out)
+    {
+        auto* o = new juce::DynamicObject();
+        o->setProperty ("type", "param");
+        o->setProperty ("track", trackId);
+        o->setProperty ("idx", key.first);
+        o->setProperty ("p", key.second);
+        o->setProperty ("v", v);
+        session->submit (juce::var (o));
+    }
+
+    // 2) Tempo ou fréquence changés alors qu'on dépend du son d'un autre : nouvelle demande
+    if (needAvailRefresh.exchange (false))
+        updateAvailability (true);
+    else if (useRemote.load() && std::abs (requestedBpm - bpmNow.load()) > 0.01)
+        updateAvailability();
+
+    // 3) Rendus demandés par les autres (regroupés : on attend un court instant de calme)
+    if (renderCountdown > 0 && --renderCountdown == 0)
+        startPendingRender();
+}
+
+void LocalHeartProcessor::renderJob (const juce::String& forUser, double bpm, double sampleRate)
+{
+    lh::LoopRenderer::Request r;
+    r.forUser = forUser;
+    r.bpm = bpm;
+    r.sampleRate = sampleRate;
+    pendingJobs[forUser] = r;
+    renderCountdown = 10; // ~330 ms
+    dbg ("render job pour " + forUser + " bpm=" + juce::String (bpm) + " sr=" + juce::String (sampleRate));
+}
+
+void LocalHeartProcessor::startPendingRender()
+{
+    if (pendingJobs.empty()) return;
+    if (renderer.isBusy()) { renderCountdown = 5; return; }
+
+    auto req = pendingJobs.begin()->second;
+    pendingJobs.erase (pendingJobs.begin());
+
+    std::vector<lh::LoopRenderer::SlotSpec> specs;
+    for (int i = 0; i < lh::kNumSlots; ++i)
+    {
+        auto* inst = live[(size_t) i].instance.get();
+        if (inst == nullptr) continue;
+        lh::LoopRenderer::SlotSpec s;
+        s.desc = inst->getPluginDescription();
+        inst->getStateInformation (s.state);
+        specs.push_back (std::move (s));
+    }
+    dbg ("rendu : " + juce::String ((int) specs.size()) + " plugin(s)");
+    if (specs.empty()) return;
+
+    auto* snap = audioNotes.load();
+    lh::NoteSnapshot notes = snap != nullptr ? *snap : lh::NoteSnapshot();
+
+    renderer.start (req, specs, notes, [this] (const lh::LoopRenderer::Request& r, juce::AudioBuffer<float>& audio,
+                                               double loopBeats, const juce::String& error)
+    {
+        dbg (juce::String::fromUTF8 ("rendu terminé : ") + juce::String (audio.getNumSamples()) + juce::String::fromUTF8 (" échantillons ") + error);
+        if (error.isNotEmpty() || audio.getNumSamples() == 0)
+        {
+            renderStatus = error;
+        }
+        else
+        {
+            // Envoi en 16 bits stéréo entrelacé
+            const int frames = audio.getNumSamples();
+            juce::MemoryBlock pcm ((size_t) frames * 4);
+            auto* d = static_cast<juce::int16*> (pcm.getData());
+            for (int f = 0; f < frames; ++f)
+            {
+                d[f * 2]     = (juce::int16) juce::jlimit (-32767, 32767, (int) std::lrint (audio.getSample (0, f) * 32767.0f));
+                d[f * 2 + 1] = (juce::int16) juce::jlimit (-32767, 32767, (int) std::lrint (audio.getSample (1, f) * 32767.0f));
+            }
+
+            auto* h = new juce::DynamicObject();
+            h->setProperty ("t", "render_data");
+            h->setProperty ("to", r.forUser);
+            h->setProperty ("track", trackId);
+            h->setProperty ("bpm", r.bpm);
+            h->setProperty ("sr", r.sampleRate);
+            h->setProperty ("loopBeats", loopBeats);
+            h->setProperty ("frames", frames);
+            session->sendBinary (juce::var (h), pcm.getData(), pcm.getSize());
+            renderStatus = juce::String::fromUTF8 ("Son envoyé à ") + session->nameFor (r.forUser) + " ("
+                         + juce::String (pcm.getSize() / 1024) + " Ko)";
+        }
+        sendChangeMessage();
+        if (! pendingJobs.empty()) renderCountdown = 1;
+    });
+}
+
+void LocalHeartProcessor::renderData (const juce::var& header, const char* pcm, size_t bytes)
+{
+    const int frames = juce::jmin ((int) header.getProperty ("frames", 0), (int) (bytes / 4));
+    dbg (juce::String::fromUTF8 ("son reçu : ") + juce::String (frames) + juce::String::fromUTF8 (" échantillons"));
+    if (frames <= 0) return;
+
+    auto rl = std::make_shared<RemoteLoop>();
+    rl->loopBeats = (double) header.getProperty ("loopBeats", 16.0);
+    rl->bpm = (double) header.getProperty ("bpm", 120.0);
+    rl->audio.setSize (2, frames);
+    auto* s = reinterpret_cast<const juce::int16*> (pcm);
+    for (int f = 0; f < frames; ++f)
+    {
+        juce::int16 l, r;
+        std::memcpy (&l, s + f * 2, 2);
+        std::memcpy (&r, s + f * 2 + 1, 2);
+        rl->audio.setSample (0, f, l / 32767.0f);
+        rl->audio.setSample (1, f, r / 32767.0f);
+    }
+
+    remoteKeep.push_back (rl);
+    remoteLoop.store (rl.get());
+    while (remoteKeep.size() > 4)
+        remoteKeep.erase (remoteKeep.begin());
+
+    auto from = session->nameFor (header.getProperty ("from", "").toString());
+    renderStatus = juce::String::fromUTF8 ("Son reçu de ") + (from.isNotEmpty() ? from : juce::String (juce::String::fromUTF8 ("l'hôte")))
+                 + juce::String::fromUTF8 (" · ") + juce::String (rl->bpm, 1) + " BPM";
+    sendChangeMessage();
+}
+
+void LocalHeartProcessor::rendererInfo (const juce::String& userId, const juce::String& userName)
+{
+    rendererName = userName;
+    if (userId.isEmpty())
+        renderStatus = "Personne dans le salon n'a ces plugins pour l'instant";
+    else if (remoteLoop.load() == nullptr)
+        renderStatus = userName + juce::String::fromUTF8 (" calcule le son pour toi…");
+    sendChangeMessage();
+}
+
+//==============================================================================
+void LocalHeartProcessor::getStateInformation (juce::MemoryBlock& dest)
+{
+    lh::Track t = getTrack();
+    for (int i = 0; i < lh::kNumSlots; ++i)
+        if (t.slots[(size_t) i].used && live[(size_t) i].instance != nullptr)
+        {
+            t.slots[(size_t) i].state = stateOf (i);
+            t.slots[(size_t) i].params.clear();
+        }
+
+    auto* o = new juce::DynamicObject();
+    o->setProperty ("version", 1);
+    o->setProperty ("trackId", trackId);
+    o->setProperty ("track", t.toVar());
+    auto json = juce::JSON::toString (juce::var (o), true);
+    dest.replaceAll (json.toRawUTF8(), json.getNumBytesAsUTF8());
+}
+
+void LocalHeartProcessor::setStateInformation (const void* data, int size)
+{
+    auto v = juce::JSON::parse (juce::String::fromUTF8 (static_cast<const char*> (data), size));
+    auto id = v.getProperty ("trackId", "").toString();
+    if (id.isEmpty()) return;
+
+    auto saved = lh::Track::fromVar (v.getProperty ("track", juce::var()));
+    saved.id = id;
+    trackId = id;
+
+    // Si le salon connaît déjà cette piste (en ligne), c'est sa version qui compte.
+    if (session->getStatus() == lh::Session::Status::online && session->getTrack (id) != nullptr)
+        rebuildAll();
+    else
+        session->publishTrack (saved); // -> reset -> rebuildAll()
+
+    sendChangeMessage();
+}
+
+//==============================================================================
+juce::AudioProcessorEditor* LocalHeartProcessor::createEditor()
+{
+    return new LocalHeartEditor (*this);
+}
+
+juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter()
+{
+    return new LocalHeartProcessor();
+}

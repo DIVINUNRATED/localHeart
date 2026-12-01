@@ -1,0 +1,170 @@
+#pragma once
+#include <juce_audio_processors/juce_audio_processors.h>
+#include <array>
+#include <map>
+#include <mutex>
+#include "WebSocketClient.h"
+
+namespace lh
+{
+constexpr int kNumSlots = 5; // slot 0 = instrument, 1..4 = effets
+
+//==============================================================================
+// Modèle partagé d'un salon
+struct Note
+{
+    juce::String id;
+    int pitch = 60;
+    double start = 0.0, len = 1.0;
+    int vel = 100;
+    juce::String by;
+
+    juce::var toVar() const;
+    static Note fromVar (const juce::var&);
+};
+
+struct Slot
+{
+    bool used = false;
+    juce::var plugin;              // { name, manufacturer, format, uid, file, instrument }
+    juce::String state;            // état complet du plugin (base64)
+    std::map<int, float> params;   // paramètres modifiés depuis le dernier état complet
+    juce::String by;
+
+    juce::String pluginName() const { return used ? plugin.getProperty ("name", "?").toString() : juce::String(); }
+};
+
+struct Track
+{
+    juce::String id;
+    double loopBeats = 16.0;
+    std::map<juce::String, Note> notes;
+    std::array<Slot, kNumSlots> slots;
+
+    juce::var toVar() const;
+    static Track fromVar (const juce::var&);
+};
+
+struct User
+{
+    juce::String id, name, focus, track;
+    juce::Colour colour;
+    bool hasCursor = false;
+    double cursorBeat = 0.0, cursorPitch = 0.0;
+};
+
+enum class ChangeKind { notes, loopLen, slot, slotState, param, reset };
+
+struct Change
+{
+    ChangeKind kind = ChangeKind::reset;
+    int idx = -1;
+    int param = -1;
+    float value = 0.0f;
+    bool local = false; // vrai si la modif vient de ce FL (déjà appliquée côté plugin)
+};
+
+//==============================================================================
+class TrackListener
+{
+public:
+    virtual ~TrackListener() = default;
+    virtual juce::String getTrackId() const = 0;
+    virtual void trackChanged (const Change&) = 0;
+    virtual void renderJob (const juce::String& forUser, double bpm, double sampleRate) = 0;
+    virtual void renderData (const juce::var& header, const char* pcm, size_t bytes) = 0;
+    virtual void rendererInfo (const juce::String& userId, const juce::String& userName) = 0;
+    virtual void sessionOnline() = 0; // (re)connexion : renvoyer l'état "avail" etc.
+};
+
+//==============================================================================
+// Une seule connexion par FL Studio, partagée par toutes les instances de localHeart.
+class Session : private WebSocketClient::Listener,
+                private juce::Timer,
+                public juce::ChangeBroadcaster
+{
+public:
+    Session();
+    ~Session() override;
+
+    enum class Status { offline, connecting, online };
+
+    void connect (const juce::String& server, const juce::String& room, const juce::String& name);
+    void disconnect();
+
+    Status getStatus() const               { return status; }
+    juce::String getStatusText() const     { return statusText; }
+    juce::String getServer() const         { return server; }
+    juce::String getRoom() const           { return room; }
+    juce::String getName() const           { return name; }
+    juce::String getMyId() const           { return myId; }
+    const std::map<juce::String, User>& getUsers() const { return users; }
+    juce::Colour colourFor (const juce::String& userId) const;
+    juce::String nameFor (const juce::String& userId) const;
+
+    Track* getTrack (const juce::String& id);
+    Track& ensureTrack (const juce::String& id);
+
+    void addListener (TrackListener*);
+    void removeListener (TrackListener*);
+
+    /** Applique une opération localement puis l'envoie aux autres. */
+    void submit (const juce::var& op);
+
+    /** Publie une piste complète (ex: projet rechargé, ou piste renommée). */
+    void publishTrack (const Track& t);
+
+    void setPresence (const juce::String& focus, const juce::String& track,
+                      bool hasCursor, double beat, double pitch);
+
+    void sendMessage (const juce::var& msg);
+    void sendBinary (const juce::var& header, const void* data, size_t size);
+
+    juce::String newId() const;
+
+private:
+    // WebSocketClient::Listener (thread réseau)
+    void wsOpened() override;
+    void wsClosed (const juce::String& reason) override;
+    void wsText (const juce::String& text) override;
+    void wsBinary (juce::MemoryBlock data) override;
+
+    void timerCallback() override;
+    void handleText (const juce::String& text);
+    void handleBinary (const juce::MemoryBlock& data);
+    void handleWelcome (const juce::var& msg);
+    void applyOp (const juce::var& op, bool local);
+    void notifyTrack (const juce::String& trackId, const Change& c);
+    void startConnection();
+    static juce::String keyFor (const juce::var& op);
+    User userFromVar (const juce::var& v) const;
+    void saveSettings();
+
+    std::unique_ptr<WebSocketClient> ws;
+    Status status = Status::offline;
+    juce::String statusText { "Hors ligne" };
+    juce::String server, room, name, myId;
+    bool wantConnected = false;
+    int reconnectCountdown = 0;
+
+    std::map<juce::String, User> users;
+    std::map<juce::String, Track> tracks;
+    juce::Array<TrackListener*> listeners;
+
+    std::map<juce::String, int> pending; // clé -> dernier seq local non confirmé
+    int seq = 0;
+
+    struct Incoming { bool binary; juce::String text; juce::MemoryBlock data; };
+    std::mutex inLock;
+    std::vector<Incoming> inbox;
+    bool openedFlag = false, closedFlag = false;
+    juce::String closeReason;
+
+    juce::uint32 lastPresenceMs = 0;
+
+    std::unique_ptr<juce::PropertiesFile> settings;
+
+    JUCE_DECLARE_NON_COPYABLE (Session)
+};
+
+} // namespace lh

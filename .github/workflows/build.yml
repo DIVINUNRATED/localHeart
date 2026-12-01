@@ -1,20 +1,74 @@
-# Compile localHeart pour Mac et Windows à chaque push (onglet "Actions" de GitHub).
-# Les plugins compilés se téléchargent dans les "Artifacts" du run.
+# Compile localHeart pour Mac et Windows, le teste (2 participants simulés),
+# puis publie l'installateur Windows dans les "Releases" (lien de téléchargement direct).
 name: build
-on: [push, workflow_dispatch]
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
 jobs:
   build:
     strategy:
+      fail-fast: false
       matrix:
         os: [macos-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
       - name: Configure
-        run: cmake -S plugin -B build -DCMAKE_BUILD_TYPE=Release
+        run: cmake -S plugin -B build -DCMAKE_BUILD_TYPE=Release -DLH_BUILD_TESTS=ON
+
       - name: Build
-        run: cmake --build build --config Release --target localHeart_VST3
+        run: cmake --build build --config Release --target localHeart_VST3 lhtest
+
+      - name: Test (2 participants, room avec code)
+        shell: bash
+        run: |
+          (cd server && npm ci --silent)
+          LHT=$(ls build/lhtest_artefacts/Release/lhtest build/lhtest_artefacts/Release/lhtest.exe 2>/dev/null | head -1)
+          bash plugin/Tests/ci/two-users.sh "$LHT" server
+
+      - name: Installateur Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          LH_VERSION: 0.3.${{ github.run_number }}
+        run: |
+          choco upgrade innosetup -y --no-progress
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" plugin\installer\localHeart.iss
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'Windows'
+        with:
+          name: localHeart-Setup
+          path: dist/localHeart-Setup.exe
+
       - uses: actions/upload-artifact@v4
         with:
           name: localHeart-${{ runner.os }}
           path: build/localHeart_artefacts/Release/VST3/
+
+  release:
+    needs: build
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: localHeart-Setup
+          path: dist
+      - name: Publier la release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="v0.3.${{ github.run_number }}"
+          gh release create "$TAG" dist/localHeart-Setup.exe \
+            --repo "${{ github.repository }}" --title "localHeart $TAG" --latest \
+            --notes "Installateur Windows : télécharge **localHeart-Setup.exe**, double-clique, puis dans FL Studio : Options > Manage plugins > Find more plugins."

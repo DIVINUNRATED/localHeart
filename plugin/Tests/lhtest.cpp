@@ -8,8 +8,34 @@
 #include <atomic>
 #include <iostream>
 #include <thread>
-#include <CoreFoundation/CoreFoundation.h>
 #include "../Source/PluginProcessor.h"
+
+#if JUCE_MAC
+ #include <CoreFoundation/CoreFoundation.h>
+#elif JUCE_WINDOWS
+ #ifndef NOMINMAX
+  #define NOMINMAX
+ #endif
+ #include <windows.h>
+#endif
+
+// Traite les messages en attente pendant ~10 ms (timers, réseau, interface)
+static void pumpMessages()
+{
+   #if JUCE_MAC
+    CFRunLoopRunInMode (kCFRunLoopDefaultMode, 0.01, true);
+   #elif JUCE_WINDOWS
+    MSG msg;
+    while (PeekMessageW (&msg, nullptr, 0, 0, PM_REMOVE))
+    {
+        TranslateMessage (&msg);
+        DispatchMessageW (&msg);
+    }
+    Sleep (10);
+   #else
+    juce::Thread::sleep (10);
+   #endif
+}
 
 juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter();
 
@@ -120,7 +146,7 @@ int main (int argc, char** argv)
     const auto end = t0 + seconds * 1000.0;
     while (juce::Time::getMillisecondCounterHiRes() < end)
     {
-        CFRunLoopRunInMode (kCFRunLoopDefaultMode, 0.01, true);
+        pumpMessages();
         if (addPitch >= 0 && ! added && juce::Time::getMillisecondCounterHiRes() - t0 > addAt * 1000.0)
         {
             added = true;
@@ -144,7 +170,7 @@ int main (int argc, char** argv)
     if (snapPath.isNotEmpty())
     {
         std::unique_ptr<juce::AudioProcessorEditor> ed (proc->createEditorIfNeeded());
-        for (int i = 0; i < 20; ++i) CFRunLoopRunInMode (kCFRunLoopDefaultMode, 0.01, true);
+        for (int i = 0; i < 20; ++i) pumpMessages();
         auto img = ed->createComponentSnapshot (ed->getLocalBounds(), true, 1.0f);
         juce::File f (snapPath);
         f.deleteFile();

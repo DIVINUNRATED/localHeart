@@ -1,5 +1,9 @@
 #include "PluginLibrary.h"
 
+#if JUCE_MAC
+ #include <AudioToolbox/AudioToolbox.h>
+#endif
+
 namespace lh
 {
 static juce::File appDataDir()
@@ -23,6 +27,13 @@ PluginLibrary::PluginLibrary()
 
     if (auto xml = juce::XmlDocument::parse (cacheFile))
         knownList.recreateFromXml (*xml);
+
+    // Un plugin a fait planter le dernier scan : il est mis de côté
+    if (deadMansPedal.existsAsFile())
+        juce::PluginDirectoryScanner::applyBlacklistingsFromDeadMansPedal (knownList, deadMansPedal);
+
+    // Scan rapide automatique, une fois que FL a fini de charger
+    startTimer (1500);
 }
 
 PluginLibrary::~PluginLibrary()
@@ -30,60 +41,181 @@ PluginLibrary::~PluginLibrary()
     stopTimer();
 }
 
+juce::AudioPluginFormat* PluginLibrary::formatNamed (const juce::String& n) const
+{
+    for (int i = 0; i < formatManager.getNumFormats(); ++i)
+        if (formatManager.getFormat (i)->getName() == n)
+            return formatManager.getFormat (i);
+    return nullptr;
+}
+
 void PluginLibrary::save()
 {
     if (auto xml = knownList.createXml())
         xml->writeTo (cacheFile);
+    sinceSave = 0;
+}
+
+#if JUCE_MAC
+static juce::String osTypeString (OSType t)
+{
+    const char c[4] = { (char) ((t >> 24) & 0xff), (char) ((t >> 16) & 0xff), (char) ((t >> 8) & 0xff), (char) (t & 0xff) };
+    return juce::String (c, 4);
+}
+#endif
+
+void PluginLibrary::quickScan()
+{
+    int added = 0;
+
+   #if JUCE_MAC
+    // Audio Units : le registre de macOS donne nom, fabricant et type sans charger le plugin.
+    AudioComponent comp = nullptr;
+    for (;;)
+    {
+        AudioComponentDescription cd {};
+        comp = AudioComponentFindNext (comp, &cd);
+        if (comp == nullptr) break;
+        if (AudioComponentGetDescription (comp, &cd) != noErr) continue;
+
+        const bool instrument = cd.componentType == kAudioUnitType_MusicDevice;
+        if (! instrument && cd.componentType != kAudioUnitType_Effect && cd.componentType != kAudioUnitType_MusicEffect)
+            continue;
+        if ((cd.componentFlags & kAudioComponentFlag_IsV3AudioUnit) != 0)
+            continue; // les AUv3 demandent un chargement asynchrone
+
+        juce::PluginDescription d;
+        d.pluginFormatName = "AudioUnit";
+        d.fileOrIdentifier = juce::String ("AudioUnit:") + (instrument ? "Synths/" : "Effects/")
+                           + osTypeString (cd.componentType) + "," + osTypeString (cd.componentSubType) + ","
+                           + osTypeString (cd.componentManufacturer);
+        d.uniqueId = d.deprecatedUid = ((int) cd.componentType) ^ ((int) cd.componentSubType) ^ ((int) cd.componentManufacturer);
+
+        if (knownList.getTypeForIdentifierString (d.createIdentifierString()) != nullptr)
+            continue;
+
+        CFStringRef cfName = nullptr;
+        juce::String name;
+        if (AudioComponentCopyName (comp, &cfName) == noErr && cfName != nullptr)
+        {
+            name = juce::String::fromCFString (cfName);
+            CFRelease (cfName);
+        }
+        juce::String maker;
+        if (name.containsChar (':'))
+        {
+            maker = name.upToFirstOccurrenceOf (":", false, false).trim();
+            name = name.fromFirstOccurrenceOf (":", false, false).trim();
+        }
+        if (name.isEmpty()) continue;
+
+        UInt32 version = 0;
+        AudioComponentGetVersion (comp, &version);
+
+        d.name = d.descriptiveName = name;
+        d.manufacturerName = maker;
+        d.version = juce::String ((version >> 16) & 0xffff) + "." + juce::String ((version >> 8) & 0xff) + "." + juce::String (version & 0xff);
+        d.category = instrument ? "Synth" : "Effect";
+        d.isInstrument = instrument;
+        d.numInputChannels = instrument ? 0 : 2;
+        d.numOutputChannels = 2;
+        d.lastInfoUpdateTime = juce::Time::getCurrentTime();
+
+        if (knownList.addType (d))
+            ++added;
+    }
+   #endif
+
+    // VST3 : ceux qui ont un moduleinfo.json se lisent sans être chargés (JUCE s'en occupe).
+    if (auto* vst3 = formatNamed ("VST3"))
+    {
+        for (auto& f : vst3->searchPathsForPlugins (vst3->getDefaultLocationsToSearch(), true, false))
+        {
+            if (knownList.isListingUpToDate (f, *vst3)) continue;
+            if (knownList.getBlacklistedFiles().contains (f)) continue;
+
+            juce::File bundle (f);
+            const bool hasInfo = bundle.getChildFile ("Contents/Resources/moduleinfo.json").existsAsFile()
+                              || bundle.getChildFile ("Contents/moduleinfo.json").existsAsFile();
+            if (! hasInfo) continue;
+
+            juce::OwnedArray<juce::PluginDescription> found;
+            knownList.scanAndAddFile (f, true, found, *vst3);
+            added += found.size();
+        }
+    }
+
+    pendingSlow = findSlowVst3().size();
+    if (added > 0) save();
+
+    scanText = juce::String (getNumKnown()) + " plugins"
+             + (pendingSlow > 0 ? " · " + juce::String (pendingSlow) + juce::String::fromUTF8 (" VST3 à scanner") : juce::String());
+    sendChangeMessage();
+}
+
+juce::StringArray PluginLibrary::findSlowVst3()
+{
+    juce::StringArray out;
+    if (auto* vst3 = formatNamed ("VST3"))
+        for (auto& f : vst3->searchPathsForPlugins (vst3->getDefaultLocationsToSearch(), true, false))
+            if (! knownList.isListingUpToDate (f, *vst3) && ! knownList.getBlacklistedFiles().contains (f))
+                out.add (f);
+    return out;
 }
 
 void PluginLibrary::startScan()
 {
     if (isScanning()) return;
-    formatIndex = -1;
-    progress = 0.0f;
-    nextFormat();
-    startTimer (5);
-}
 
-void PluginLibrary::nextFormat()
-{
-    scanner.reset();
+    quickPending = false;
+    quickScan();
 
-    while (++formatIndex < formatManager.getNumFormats())
+    auto slow = findSlowVst3();
+    auto* vst3 = formatNamed ("VST3");
+    if (slow.isEmpty() || vst3 == nullptr)
     {
-        auto* f = formatManager.getFormat (formatIndex);
-        if (f->getName() != "VST3" && f->getName() != "AudioUnit")
-            continue;
-
-        scanner = std::make_unique<juce::PluginDirectoryScanner> (
-            knownList, *f, f->getDefaultLocationsToSearch(), true, deadMansPedal, false);
+        scanText = juce::String (getNumKnown()) + juce::String::fromUTF8 (" plugins · tout est à jour");
+        progress = 1.0f;
+        sendChangeMessage();
         return;
     }
 
-    // Fini
-    stopTimer();
-    save();
-    scanText = juce::String::fromUTF8 ("Scan terminé : ") + juce::String (knownList.getNumTypes()) + " plugins";
-    progress = 1.0f;
-    sendChangeMessage();
+    scanner = std::make_unique<juce::PluginDirectoryScanner> (knownList, *vst3, juce::FileSearchPath(),
+                                                              true, deadMansPedal, false);
+    scanner->setFilesOrIdentifiersToScan (slow);
+    progress = 0.0f;
+    startTimer (5);
 }
 
 void PluginLibrary::timerCallback()
 {
+    if (quickPending)
+    {
+        quickPending = false;
+        stopTimer();
+        quickScan();
+        return;
+    }
+
     if (scanner == nullptr) { stopTimer(); return; }
 
     juce::String name;
-    bool more = scanner->scanNextFile (true, name);
+    const bool more = scanner->scanNextFile (true, name);
     progress = scanner->getProgress();
-    auto fmt = formatManager.getFormat (formatIndex)->getName();
-    scanText = "Scan " + fmt + " : " + juce::File::createFileWithoutCheckingPath (name).getFileName();
-    sendChangeMessage();
+    scanText = juce::File::createFileWithoutCheckingPath (name).getFileNameWithoutExtension();
+
+    if (++sinceSave >= 5) save(); // sauvegarde au fur et à mesure : rien n'est perdu si FL plante
 
     if (! more)
     {
+        stopTimer();
+        scanner.reset();
         save();
-        nextFormat();
+        pendingSlow = findSlowVst3().size();
+        scanText = juce::String (getNumKnown()) + juce::String::fromUTF8 (" plugins · scan terminé");
+        progress = 1.0f;
     }
+    sendChangeMessage();
 }
 
 juce::Array<juce::PluginDescription> PluginLibrary::getTypes() const

@@ -5,6 +5,7 @@
 #include "PluginLibrary.h"
 #include "NoteSequencer.h"
 #include "LoopRenderer.h"
+#include "BuiltinSynth.h"
 
 class LocalHeartProcessor : public juce::AudioProcessor,
                             public lh::TrackListener,
@@ -57,6 +58,10 @@ public:
     void setNote (const lh::Note&);
     void deleteNote (const juce::String& noteId);
     void setLoopBeats (double beats);
+
+    /** Fait entendre une note tout de suite (quand on la pose ou qu'on clique sur le clavier). */
+    void auditionNote (int pitch, int velocity = 100);
+    int getAuditionPitch() const             { return auditionPitch.load(); }
 
     void loadPlugin (int slot, const juce::PluginDescription&);
     void removePlugin (int slot);
@@ -131,7 +136,17 @@ private:
     std::map<std::pair<int, int>, float> paramOut;
     bool applyingRemote = false;
 
+    // Notes jouées à la souris (thread message -> thread audio)
+    struct AudEv { bool on; int pitch; int vel; };
+    juce::AbstractFifo audFifo { 256 };
+    std::array<AudEv, 256> audBuf {};
+    std::vector<std::pair<juce::uint32, int>> pendingOffs;
+    std::atomic<int> auditionPitch { -1 };
+    void pushAudition (bool on, int pitch, int vel);
+
     // Thread audio
+    lh::BuiltinSynth builtin;
+    std::atomic<bool> slot0Used { false };
     lh::NoteSequencer sequencer;
     juce::MidiBuffer genMidi, emptyMidi;
     juce::AudioBuffer<float> work;

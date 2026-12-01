@@ -25,11 +25,12 @@ let nextUserId = 1;
 function safeName(s) { return String(s || '').replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 64) || 'room'; }
 
 function loadRoom(code) {
-  const r = { code, users: new Map(), tracks: {}, avail: {}, needs: {}, saveTimer: null };
+  const r = { code, users: new Map(), tracks: {}, bpm: 0, avail: {}, needs: {}, saveTimer: null };
   try {
     const raw = fs.readFileSync(path.join(DATA_DIR, safeName(code) + '.json'), 'utf8');
     const saved = JSON.parse(raw);
     if (saved && saved.tracks) r.tracks = saved.tracks;
+    if (saved && saved.bpm) r.bpm = saved.bpm;
     log(`[${code}] état rechargé depuis le disque (${Object.keys(r.tracks).length} piste(s))`);
   } catch (_) { /* nouveau salon */ }
   return r;
@@ -45,7 +46,7 @@ function scheduleSave(room) {
   room.saveTimer = setTimeout(() => {
     room.saveTimer = null;
     fs.writeFile(path.join(DATA_DIR, safeName(room.code) + '.json'),
-      JSON.stringify({ tracks: room.tracks }), () => {});
+      JSON.stringify({ tracks: room.tracks, bpm: room.bpm }), () => {});
   }, 2000);
 }
 
@@ -68,6 +69,13 @@ function broadcast(room, obj, exceptId) {
 
 // Applique une opération à l'état du salon. Renvoie l'id de piste touchée (ou null si op invalide).
 function applyOp(room, op, fromId) {
+  if (op && op.type === 'bpm') {          // tempo de la session (pas lié à une piste)
+    const b = Number(op.bpm);
+    if (!(b >= 20 && b <= 999)) return null;
+    room.bpm = b;
+    scheduleSave(room);
+    return '';
+  }
   if (!op || typeof op.track !== 'string' || !op.track) return null;
   const tr = ensureTrack(room, op.track);
   switch (op.type) {
@@ -179,7 +187,7 @@ wss.on('connection', (ws, req) => {
       const color = msg.color || COLORS.find(c => !usedColors.has(c)) || COLORS[nextUserId % COLORS.length];
       me = { id: 'u' + (nextUserId++), name: String(msg.name || 'Anonyme').slice(0, 32), color, focus: '', track: '', cursor: null, ws };
       room.users.set(me.id, me);
-      send(ws, { t: 'welcome', you: publicUser(me), users: [...room.users.values()].map(publicUser), state: { tracks: room.tracks } });
+      send(ws, { t: 'welcome', you: publicUser(me), users: [...room.users.values()].map(publicUser), state: { tracks: room.tracks, bpm: room.bpm } });
       broadcast(room, { t: 'user_join', user: publicUser(me) }, me.id);
       log(`[${room.code}] + ${me.name} (${me.id}) — ${room.users.size} connecté(s)`);
       return;
@@ -192,7 +200,7 @@ wss.on('connection', (ws, req) => {
         if (track === null) return;
         // Renvoyé à TOUT LE MONDE (y compris l'auteur) : l'ordre du serveur fait foi.
         broadcast(room, { t: 'op', from: me.id, seq: msg.seq, op: msg.op });
-        dispatchRenderJobs(room, track);
+        if (track) dispatchRenderJobs(room, track);
         break;
       }
       case 'presence':

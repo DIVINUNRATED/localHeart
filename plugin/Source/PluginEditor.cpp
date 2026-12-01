@@ -1,15 +1,10 @@
 #include "PluginEditor.h"
 
+using namespace theme;
+
 namespace
 {
-    const juce::Colour bg       (0xff15171b);
-    const juce::Colour panel    (0xff1d2026);
-    const juce::Colour panel2   (0xff252930);
-    const juce::Colour textCol  (0xffe6e8ec);
-    const juce::Colour dimText  (0xff8b919b);
-    const juce::Colour accent   (0xffff4d6d);
-    const juce::Colour warn     (0xffffb347);
-    const juce::Colour okCol    (0xff5be37d);
+    juce::String u8 (const char* s) { return juce::String::fromUTF8 (s); }
 
     bool isBlackKey (int p) { auto k = p % 12; return k == 1 || k == 3 || k == 6 || k == 8 || k == 10; }
 
@@ -18,6 +13,68 @@ namespace
         static const char* n[] = { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" };
         return juce::String (n[p % 12]) + juce::String (p / 12 - 1);
     }
+
+    // Couleurs des participants : dans la DA (verts, sable, gris bleuté…). Toi = blanc.
+    const juce::Colour userPalette[] = { juce::Colour (0xff9fe0bd), juce::Colour (0xffe6d3a3), juce::Colour (0xff5fb88f),
+                                         juce::Colour (0xffc9d8e8), juce::Colour (0xffe0a9a0), juce::Colour (0xffb7c99a) };
+
+    // --- Icônes des outils -----------------------------------------------------
+    juce::Path pencilIcon()
+    {
+        juce::Path p;
+        p.startNewSubPath (4, 20); p.lineTo (5, 15); p.lineTo (16, 4); p.lineTo (20, 8); p.lineTo (9, 19); p.closeSubPath();
+        p.startNewSubPath (13.5f, 6.5f); p.lineTo (17.5f, 10.5f);
+        return p;
+    }
+    juce::Path scissorsIcon()
+    {
+        juce::Path p;
+        p.addEllipse (3, 14, 6, 6);
+        p.addEllipse (3, 4, 6, 6);
+        p.startNewSubPath (8.2f, 8.5f); p.lineTo (21, 17);
+        p.startNewSubPath (8.2f, 15.5f); p.lineTo (21, 7);
+        return p;
+    }
+    juce::Path chopIcon()
+    {
+        juce::Path p;
+        p.addRoundedRectangle (3.0f, 8.0f, 18.0f, 8.0f, 1.5f);
+        p.startNewSubPath (9, 5); p.lineTo (9, 19);
+        p.startNewSubPath (15, 5); p.lineTo (15, 19);
+        return p;
+    }
+    juce::Path stretchIcon()
+    {
+        juce::Path p;
+        p.startNewSubPath (3, 12); p.lineTo (21, 12);
+        p.startNewSubPath (7, 8); p.lineTo (3, 12); p.lineTo (7, 16);
+        p.startNewSubPath (17, 8); p.lineTo (21, 12); p.lineTo (17, 16);
+        p.startNewSubPath (12, 5); p.lineTo (12, 9);
+        p.startNewSubPath (12, 15); p.lineTo (12, 19);
+        return p;
+    }
+}
+
+//==============================================================================
+ToolButton::ToolButton (const juce::String& name, juce::Path i) : juce::Button (name), icon (std::move (i))
+{
+    setTooltip (name);
+}
+
+void ToolButton::paintButton (juce::Graphics& g, bool over, bool down)
+{
+    auto r = getLocalBounds().toFloat().reduced (0.5f);
+    const bool on = getToggleState();
+    g.setColour (on ? green : (over ? panel2.brighter (0.05f) : panel2));
+    g.fillRoundedRectangle (r, 6.0f);
+    g.setColour (on ? greenHi : line);
+    g.drawRoundedRectangle (r, 6.0f, 1.0f);
+
+    auto area = r.reduced (r.getWidth() * 0.24f);
+    auto p = icon;
+    p.applyTransform (p.getTransformToScaleToFit (area, true));
+    g.setColour (on ? theme::text : (down ? mint : dim.brighter (over ? 0.4f : 0.0f)));
+    g.strokePath (p, juce::PathStrokeType (1.5f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
 }
 
 //==============================================================================
@@ -40,6 +97,7 @@ double SharedPianoRoll::xToBeat (double x) const
 
 const lh::Note* SharedPianoRoll::noteAt (juce::Point<int> pt) const
 {
+    if (pt.x < keysW) return nullptr;
     auto& t = proc.getTrack();
     const int pitch = yToPitch (pt.y);
     const double b = xToBeat (pt.x);
@@ -50,6 +108,71 @@ const lh::Note* SharedPianoRoll::noteAt (juce::Point<int> pt) const
     return found;
 }
 
+void SharedPianoRoll::paintKeyboard (juce::Graphics& g, juce::Rectangle<int> clip)
+{
+    const int active = proc.getAuditionPitch();
+    const int hoverPitch = hover.x >= 0 && hover.x < keysW ? yToPitch (hover.y) : -1;
+
+    g.setColour (juce::Colour (0xff2a2d2b));
+    g.fillRect (0, clip.getY(), keysW, clip.getHeight());
+
+    // Touches blanches : 7 par octave, réparties sur la hauteur des 12 demi-tons (comme un vrai clavier)
+    static const int whitePitch[] = { 0, 2, 4, 5, 7, 9, 11 };
+    for (int oct = 0; oct <= 10; ++oct)
+    {
+        const int base = oct * 12;
+        const float yBottom = (float) (pitchToY (base) + rowH);
+        const float h = 12.0f * rowH / 7.0f;
+        for (int k = 0; k < 7; ++k)
+        {
+            const int p = base + whitePitch[k];
+            if (p > 127) break;
+            juce::Rectangle<float> r (0.0f, yBottom - (k + 1) * h, (float) keysW - 1.0f, h);
+            if (r.getBottom() < clip.getY() || r.getY() > clip.getBottom()) continue;
+
+            const bool lit = p == active || p == hoverPitch;
+            juce::ColourGradient grad (lit ? mint.darker (0.15f) : juce::Colour (0xffcfd2cc), 0.0f, 0.0f,
+                                       lit ? mint.brighter (0.25f) : juce::Colour (0xfffcfcf9), (float) keysW * 0.8f, 0.0f, false);
+            g.setGradientFill (grad);
+            g.fillRoundedRectangle (r.reduced (0.0f, 0.5f).withLeft (-4.0f), 3.0f);
+
+            g.setColour (juce::Colour (0xff7d817c));                        // jointure entre touches
+            g.drawHorizontalLine ((int) r.getBottom(), 0.0f, (float) keysW - 1.0f);
+            g.setColour (juce::Colours::black.withAlpha (0.07f));          // ombre douce en bas
+            g.fillRect (r.withTop (r.getBottom() - 2.5f).withRight ((float) keysW - 1.0f));
+
+            if (whitePitch[k] == 0)
+            {
+                g.setColour (lit ? juce::Colours::black : juce::Colour (0xff6a6f6b));
+                g.setFont (font (9.0f, 600));
+                g.drawText (noteName (p), r.withTrimmedRight (6.0f), juce::Justification::centredRight);
+            }
+        }
+    }
+
+    // Touches noires par-dessus (plus courtes, avec ombre et reflet)
+    for (int p = 0; p < 128; ++p)
+    {
+        if (! isBlackKey (p)) continue;
+        const int y = pitchToY (p);
+        if (y + rowH < clip.getY() || y > clip.getBottom()) continue;
+        juce::Rectangle<float> r (-3.0f, (float) y + 1.0f, keysW * 0.6f + 3.0f, (float) rowH - 2.0f);
+        const bool lit = p == active || p == hoverPitch;
+
+        g.setColour (juce::Colours::black.withAlpha (0.4f));
+        g.fillRoundedRectangle (r.translated (1.5f, 1.5f), 2.5f);
+        juce::ColourGradient grad (lit ? green : juce::Colour (0xff030303), 0.0f, 0.0f,
+                                   lit ? greenHi : juce::Colour (0xff303231), r.getRight(), 0.0f, false);
+        g.setGradientFill (grad);
+        g.fillRoundedRectangle (r, 2.5f);
+        g.setColour (juce::Colours::white.withAlpha (lit ? 0.3f : 0.13f));
+        g.fillRoundedRectangle (r.getRight() - 9.0f, r.getY() + 2.0f, 5.0f, r.getHeight() - 4.0f, 1.5f);
+    }
+
+    g.setColour (juce::Colours::black);
+    g.drawVerticalLine (keysW - 1, (float) clip.getY(), (float) clip.getBottom());
+}
+
 void SharedPianoRoll::paint (juce::Graphics& g)
 {
     auto& t = proc.getTrack();
@@ -58,66 +181,102 @@ void SharedPianoRoll::paint (juce::Graphics& g)
     const int w = getWidth();
     auto clip = g.getClipBounds();
 
-    // Lignes de hauteur
+    // Rangées
     for (int p = 0; p < 128; ++p)
     {
         const int y = pitchToY (p);
         if (y + rowH < clip.getY() || y > clip.getBottom()) continue;
-        g.setColour (isBlackKey (p) ? juce::Colour (0xff181a1f) : juce::Colour (0xff1e2127));
+        g.setColour (isBlackKey (p) ? juce::Colour (0xff080b09) : juce::Colour (0xff0d1210));
         g.fillRect (keysW, y, w - keysW, rowH);
-        if (p % 12 == 0)
-        {
-            g.setColour (juce::Colour (0xff2c3038));
-            g.drawHorizontalLine (y + rowH - 1, (float) keysW, (float) w);
-        }
-        // Clavier
-        g.setColour (isBlackKey (p) ? juce::Colour (0xff2a2d33) : juce::Colour (0xffd8dbe0));
-        g.fillRect (0, y, keysW - 2, rowH - 1);
-        if (p % 12 == 0)
-        {
-            g.setColour (juce::Colour (0xff30333a));
-            g.setFont (9.0f);
-            g.drawText (noteName (p), 2, y, keysW - 6, rowH, juce::Justification::centredRight);
-        }
+        g.setColour (p % 12 == 0 ? line : juce::Colour (0xff0a0e0c));
+        g.drawHorizontalLine (y + rowH - 1, (float) keysW, (float) w);
     }
 
-    // Grille temporelle
+    // Grille
     for (double b = 0.0; b <= L + 1.0e-6; b += gridBeats)
     {
-        const float x = (float) beatToX (b);
+        const int x = (int) beatToX (b);
         const bool bar = std::fmod (b, 4.0) < 1.0e-6;
         const bool beat = std::fmod (b, 1.0) < 1.0e-6;
-        g.setColour (bar ? juce::Colour (0xff474c57) : beat ? juce::Colour (0xff30343c) : juce::Colour (0xff23262c));
-        g.drawVerticalLine ((int) x, (float) clip.getY(), (float) clip.getBottom());
+        g.setColour (bar ? juce::Colour (0xff24402f) : beat ? juce::Colour (0xff17241d) : juce::Colour (0xff101814));
+        g.fillRect (x, clip.getY(), bar ? 2 : 1, clip.getHeight());
     }
 
     // Notes (couleur = auteur)
     for (auto& [id, n] : t.notes)
     {
-        juce::Rectangle<float> r ((float) beatToX (n.start), (float) pitchToY (n.pitch) + 1.0f,
-                                  (float) (beatToX (n.start + n.len) - beatToX (n.start)), (float) rowH - 2.0f);
+        juce::Rectangle<float> r ((float) beatToX (n.start) + 1.0f, (float) pitchToY (n.pitch) + 1.0f,
+                                  (float) (beatToX (n.start + n.len) - beatToX (n.start)) - 1.0f, (float) rowH - 2.0f);
         if (! r.toNearestInt().intersects (clip)) continue;
-        auto c = n.by.isEmpty() || session.getUsers().count (n.by) == 0 ? (n.by == session.getMyId() ? accent : juce::Colour (0xff8a8f98))
-                                                                     : session.colourFor (n.by);
-        g.setColour (c.withAlpha (0.85f));
-        g.fillRoundedRectangle (r, 2.0f);
-        g.setColour (c.brighter (0.6f));
-        g.drawRoundedRectangle (r, 2.0f, 1.0f);
+        auto c = colourForUser ? colourForUser (n.by) : text;
+
+        g.setColour (c);
+        g.fillRoundedRectangle (r, 3.0f);
+        g.setColour (c.darker (0.6f));
+        g.fillRoundedRectangle (r.withWidth (juce::jmin (3.0f, r.getWidth())), 1.5f);
+        g.setColour (juce::Colours::black.withAlpha (0.5f));
+        g.drawRoundedRectangle (r, 3.0f, 1.0f);
+        if (r.getWidth() > 30.0f)
+        {
+            g.setColour (juce::Colours::black.withAlpha (0.6f));
+            g.setFont (font (9.0f, 600));
+            g.drawText (noteName (n.pitch), r.withTrimmedLeft (6.0f), juce::Justification::centredLeft, false);
+        }
+    }
+
+    // Aperçus des outils
+    if (hover.x >= keysW && drag == Drag::none)
+    {
+        if (auto* n = noteAt (hover))
+        {
+            const float y = (float) pitchToY (n->pitch);
+            if (tool == Tool::cut)
+            {
+                const double at = snapNear (xToBeat (hover.x));
+                if (at > n->start + 1.0e-6 && at < n->start + n->len - 1.0e-6)
+                {
+                    g.setColour (warn);
+                    g.fillRect ((float) beatToX (at) - 1.0f, y - 4.0f, 2.0f, (float) rowH + 8.0f);
+                }
+            }
+            else if (tool == Tool::chop)
+            {
+                g.setColour (warn);
+                for (double b = n->start + gridBeats; b < n->start + n->len - 1.0e-6; b += gridBeats)
+                    g.fillRect ((float) beatToX (b) - 0.5f, y, 1.5f, (float) rowH);
+            }
+        }
+    }
+
+    if (drag == Drag::stretchAll)
+    {
+        g.setColour (mint.withAlpha (0.5f));
+        for (auto& [id, n] : t.notes)
+        {
+            const double s = n.start * stretchFactor, l = n.len * stretchFactor;
+            if (s >= L) continue;
+            g.drawRoundedRectangle ((float) beatToX (s) + 1.0f, (float) pitchToY (n.pitch) + 1.0f,
+                                    (float) (beatToX (juce::jmin (L, s + l)) - beatToX (s)), (float) rowH - 2.0f, 3.0f, 1.5f);
+        }
+        g.setColour (mint);
+        g.setFont (font (12.0f, 600));
+        g.drawText (u8 ("\xc3\x97") + juce::String (stretchFactor, 2), hover.x + 12, hover.y - 22, 80, 18,
+                    juce::Justification::centredLeft);
     }
 
     // Tête de lecture
     if (proc.isPlaying())
     {
         const double pos = std::fmod (std::fmod (proc.getPpq(), L) + L, L);
-        const float x = (float) beatToX (pos);
-        g.setColour (juce::Colours::white.withAlpha (0.7f));
-        g.drawVerticalLine ((int) x, (float) clip.getY(), (float) clip.getBottom());
+        g.setColour (text.withAlpha (0.85f));
+        g.fillRect ((float) beatToX (pos), (float) clip.getY(), 1.5f, (float) clip.getHeight());
     }
 
     // Souris des autres sur cette piste
     for (auto& [id, u] : session.getUsers())
     {
         if (id == session.getMyId() || ! u.hasCursor || u.track != proc.getTrackId()) continue;
+        const auto c = colourForUser ? colourForUser (id) : u.colour;
         const float x = (float) beatToX (u.cursorBeat);
         const float y = (float) ((127.0 - u.cursorPitch) * rowH);
         juce::Path arrow;
@@ -126,21 +285,25 @@ void SharedPianoRoll::paint (juce::Graphics& g)
         arrow.lineTo (x + 4.5f, y + 12.0f);
         arrow.lineTo (x + 11.0f, y + 12.0f);
         arrow.closeSubPath();
-        g.setColour (u.colour);
+        g.setColour (c);
         g.fillPath (arrow);
-        g.setColour (juce::Colours::black.withAlpha (0.6f));
+        g.setColour (juce::Colours::black);
         g.strokePath (arrow, juce::PathStrokeType (1.0f));
 
-        g.setFont (11.0f);
-        const int tw = juce::GlyphArrangement::getStringWidthInt (g.getCurrentFont(), u.name) + 10;
-        juce::Rectangle<float> tag (x + 10.0f, y + 14.0f, (float) tw, 16.0f);
-        g.setColour (u.colour);
-        g.fillRoundedRectangle (tag, 4.0f);
+        auto f = font (11.0f, 600);
+        const float tw = (float) juce::GlyphArrangement::getStringWidthInt (f, u.name) + 14.0f;
+        juce::Rectangle<float> tag (x + 10.0f, y + 15.0f, tw, 17.0f);
+        g.setColour (c);
+        g.fillRoundedRectangle (tag, 8.5f);
         g.setColour (juce::Colours::black);
+        g.setFont (f);
         g.drawText (u.name, tag, juce::Justification::centred);
     }
+
+    paintKeyboard (g, clip);
 }
 
+//==============================================================================
 void SharedPianoRoll::sendPresence (const juce::MouseEvent* e)
 {
     auto& s = proc.getSession();
@@ -151,45 +314,144 @@ void SharedPianoRoll::sendPresence (const juce::MouseEvent* e)
     }
     const double b = juce::jmax (0.0, xToBeat (e->position.x));
     const double p = 127.0 - e->position.y / rowH;
-    s.setPresence (juce::String::fromUTF8 ("Piano roll · ") + proc.getTrackId(), proc.getTrackId(), true, b, p);
+    static const char* toolNames[] = { "Piano roll", "Coupe", "Chop", "\xc3\x89tire" };
+    s.setPresence (u8 (toolNames[(int) tool]) + u8 (" \xc2\xb7 ") + proc.getTrackId(), proc.getTrackId(), true, b, p);
 }
 
 void SharedPianoRoll::mouseMove (const juce::MouseEvent& e)
 {
+    hover = e.getPosition();
     sendPresence (&e);
     auto* n = noteAt (e.getPosition());
     const bool edge = n != nullptr && std::abs (e.position.x - beatToX (n->start + n->len)) < 6.0;
-    setMouseCursor (edge ? juce::MouseCursor::LeftRightResizeCursor
-                         : n != nullptr ? juce::MouseCursor::DraggingHandCursor : juce::MouseCursor::NormalCursor);
+
+    if (e.x < keysW)
+        setMouseCursor (juce::MouseCursor::PointingHandCursor);
+    else if (tool == Tool::cut || tool == Tool::chop)
+        setMouseCursor (n != nullptr ? juce::MouseCursor::CrosshairCursor : juce::MouseCursor::NormalCursor);
+    else if (tool == Tool::stretch)
+        setMouseCursor (juce::MouseCursor::LeftRightResizeCursor);
+    else
+        setMouseCursor (edge ? juce::MouseCursor::LeftRightResizeCursor
+                             : n != nullptr ? juce::MouseCursor::DraggingHandCursor : juce::MouseCursor::NormalCursor);
+    repaint();
 }
 
 void SharedPianoRoll::mouseExit (const juce::MouseEvent&)
 {
+    hover = { -1, -1 };
     sendPresence (nullptr);
+    repaint();
+}
+
+void SharedPianoRoll::splitNote (const lh::Note& n, double at)
+{
+    if (at <= n.start + 1.0e-6 || at >= n.start + n.len - 1.0e-6) return;
+    lh::Note a = n, b = n;
+    a.len = at - n.start;
+    b.id = proc.getSession().newId();
+    b.start = at;
+    b.len = n.start + n.len - at;
+    proc.setNote (a);
+    proc.setNote (b);
+}
+
+void SharedPianoRoll::chopNote (const lh::Note& n)
+{
+    if (n.len <= gridBeats + 1.0e-6) return;
+    lh::Note first = n;
+    first.len = gridBeats;
+    for (double s = n.start + gridBeats; s < n.start + n.len - 1.0e-6; s += gridBeats)
+    {
+        lh::Note piece = n;
+        piece.id = proc.getSession().newId();
+        piece.start = s;
+        piece.len = juce::jmin (gridBeats, n.start + n.len - s);
+        proc.setNote (piece);
+    }
+    proc.setNote (first);
+}
+
+void SharedPianoRoll::scaleAll (double f)
+{
+    const double L = proc.getTrack().loopBeats;
+    auto notes = proc.getTrack().notes; // copie : on modifie pendant le parcours
+    for (auto& [id, n] : notes)
+    {
+        const double s = n.start * f;
+        if (s >= L - 1.0e-6) { proc.deleteNote (id); continue; }
+        lh::Note m = n;
+        m.start = s;
+        m.len = juce::jlimit (1.0 / 64.0, L - s, n.len * f);
+        proc.setNote (m);
+    }
+    repaint();
 }
 
 void SharedPianoRoll::mouseDown (const juce::MouseEvent& e)
 {
-    if (e.x < keysW) return;
-    auto* n = noteAt (e.getPosition());
+    hover = e.getPosition();
+
+    if (e.x < keysW)   // clic sur le clavier : on écoute la note
+    {
+        drag = Drag::keyboard;
+        lastAuditionPitch = yToPitch (e.y);
+        proc.auditionNote (lastAuditionPitch);
+        return;
+    }
+
+    const lh::Note* hit = noteAt (e.getPosition());
+    const bool hasNote = hit != nullptr;
+    const lh::Note n = hasNote ? *hit : lh::Note();   // copie : la note peut changer pendant l'action
+    const double b = xToBeat (e.position.x);
 
     if (e.mods.isPopupMenu())
     {
-        if (n != nullptr) proc.deleteNote (n->id);
+        if (hasNote) proc.deleteNote (n.id);
         repaint();
         return;
     }
 
-    const double b = xToBeat (e.position.x);
-    if (n != nullptr)
+    switch (tool)
     {
-        dragNote = *n;
-        if (std::abs (e.position.x - beatToX (n->start + n->len)) < 6.0)
+        case Tool::cut:
+            if (hasNote) { splitNote (n, snapNear (b)); proc.auditionNote (n.pitch); }
+            repaint();
+            return;
+
+        case Tool::chop:
+            if (hasNote) { chopNote (n); proc.auditionNote (n.pitch); }
+            repaint();
+            return;
+
+        case Tool::stretch:
+            if (hasNote)
+            {
+                dragNote = n;
+                drag = Drag::resize;      // allonger / raccourcir la note depuis n'importe où
+                proc.auditionNote (n.pitch);
+            }
+            else
+            {
+                drag = Drag::stretchAll;  // étirer tout le motif
+                stretchFrom = juce::jmax (gridBeats, b);
+                stretchFactor = 1.0;
+            }
+            return;
+
+        case Tool::draw:
+            break;
+    }
+
+    if (hasNote)
+    {
+        dragNote = n;
+        if (std::abs (e.position.x - beatToX (n.start + n.len)) < 6.0)
             drag = Drag::resize;
         else
         {
             drag = Drag::move;
-            dragOffset = b - n->start;
+            dragOffset = b - n.start;
         }
     }
     else
@@ -205,18 +467,36 @@ void SharedPianoRoll::mouseDown (const juce::MouseEvent& e)
         drag = Drag::move;
         dragOffset = b - dragNote.start;
     }
+    lastAuditionPitch = dragNote.pitch;
+    proc.auditionNote (dragNote.pitch);
     repaint();
 }
 
 void SharedPianoRoll::mouseDrag (const juce::MouseEvent& e)
 {
+    hover = e.getPosition();
     sendPresence (&e);
+
+    if (drag == Drag::keyboard)
+    {
+        const int p = yToPitch (e.y);
+        if (p != lastAuditionPitch) { lastAuditionPitch = p; proc.auditionNote (p); }
+        return;
+    }
     if (drag == Drag::none) return;
 
     const double L = proc.getTrack().loopBeats;
-    auto n = dragNote;
     const double b = xToBeat (e.position.x);
 
+    if (drag == Drag::stretchAll)
+    {
+        stretchFactor = juce::jlimit (0.125, 8.0, juce::jmax (gridBeats, b) / stretchFrom);
+        stretchFactor = std::round (stretchFactor * 8.0) / 8.0;   // pas de 1/8 : x0.5, x1.25, x2…
+        repaint();
+        return;
+    }
+
+    auto n = dragNote;
     if (drag == Drag::move)
     {
         n.start = juce::jlimit (0.0, L - gridBeats, snap (b - dragOffset + gridBeats * 0.5));
@@ -224,11 +504,12 @@ void SharedPianoRoll::mouseDrag (const juce::MouseEvent& e)
     }
     else
     {
-        n.len = juce::jmax (gridBeats, snap (b - n.start + gridBeats * 0.5));
+        n.len = juce::jlimit (gridBeats, L - n.start, snap (b - n.start + gridBeats * 0.5));
     }
 
     if (n.start != dragNote.start || n.pitch != dragNote.pitch || n.len != dragNote.len)
     {
+        if (n.pitch != dragNote.pitch) proc.auditionNote (n.pitch);
         dragNote = n;
         proc.setNote (n);
         repaint();
@@ -237,13 +518,17 @@ void SharedPianoRoll::mouseDrag (const juce::MouseEvent& e)
 
 void SharedPianoRoll::mouseUp (const juce::MouseEvent&)
 {
-    if (drag != Drag::none)
+    if (drag == Drag::stretchAll && std::abs (stretchFactor - 1.0) > 1.0e-6)
+        scaleAll (stretchFactor);
+    if (drag == Drag::move || drag == Drag::resize)
         lastLen = dragNote.len;
     drag = Drag::none;
+    repaint();
 }
 
 void SharedPianoRoll::mouseDoubleClick (const juce::MouseEvent& e)
 {
+    if (tool != Tool::draw) return;
     if (auto* n = noteAt (e.getPosition()))
     {
         proc.deleteNote (n->id);
@@ -256,38 +541,52 @@ void SharedPianoRoll::mouseDoubleClick (const juce::MouseEvent& e)
 LocalHeartEditor::LocalHeartEditor (LocalHeartProcessor& p)
     : AudioProcessorEditor (p), proc (p), pianoRoll (p)
 {
-    laf.setColourScheme (juce::LookAndFeel_V4::getMidnightColourScheme());
-    laf.setColour (juce::TextEditor::backgroundColourId, panel2);
-    laf.setColour (juce::TextEditor::outlineColourId, juce::Colour (0xff353a44));
-    laf.setColour (juce::TextButton::buttonColourId, panel2);
-    laf.setColour (juce::ComboBox::backgroundColourId, panel2);
-    laf.setColour (juce::Label::textColourId, textCol);
     setLookAndFeel (&laf);
-
     auto& s = proc.getSession();
 
-    title.setText (juce::CharPointer_UTF8 ("localHeart \xe2\x99\xa5"), juce::dontSendNotification);
-    title.setFont (juce::FontOptions (20.0f, juce::Font::bold));
-    title.setColour (juce::Label::textColourId, accent);
-    addAndMakeVisible (title);
+    logo = juce::ImageCache::getFromMemory (BinaryData::logohand_png, BinaryData::logohand_pngSize);
+    if (logo.isValid()) { logo = logo.createCopy(); logo.desaturate(); }
 
-    auto setupEdit = [this] (juce::Label& l, const juce::String& text, juce::TextEditor& ed, const juce::String& value)
+    auto setupCapsLabel = [this] (juce::Label& l, const juce::String& t)
     {
-        l.setText (text, juce::dontSendNotification);
-        l.setColour (juce::Label::textColourId, dimText);
-        l.setJustificationType (juce::Justification::centredRight);
+        l.setText (t, juce::dontSendNotification);
+        l.setFont (caps (9.5f));
+        l.setColour (juce::Label::textColourId, dim);
+        l.setBorderSize ({ 0, 2, 0, 0 });
         addAndMakeVisible (l);
+    };
+    auto setupEdit = [this] (juce::TextEditor& ed, const juce::String& value)
+    {
+        ed.setFont (font (13.5f, 500));
+        ed.setIndents (10, 0);
+        ed.setJustification (juce::Justification::centredLeft);
         ed.setText (value, false);
-        ed.setFont (juce::FontOptions (14.0f));
         addAndMakeVisible (ed);
     };
-    setupEdit (serverLbl, "Serveur", serverEdit, s.getServer());
-    setupEdit (roomLbl, "Salon", roomEdit, s.getRoom());
-    setupEdit (nameLbl, "Pseudo", nameEdit, s.getName());
-    setupEdit (trackLbl, "Piste", trackEdit, proc.getTrackId());
 
-    trackEdit.onReturnKey = [this] { proc.setTrackId (trackEdit.getText()); trackEdit.unfocusAllComponents(); };
-    trackEdit.onFocusLost = [this] { proc.setTrackId (trackEdit.getText()); };
+    setupCapsLabel (serverLbl, "SERVEUR");
+    setupCapsLabel (roomLbl, "SALON");
+    setupCapsLabel (nameLbl, "PSEUDO");
+    setupCapsLabel (bpmLbl, "BPM");
+    setupEdit (serverEdit, s.getServer());
+    setupEdit (roomEdit, s.getRoom());
+    setupEdit (nameEdit, s.getName());
+    setupEdit (bpmEdit, "");
+    bpmEdit.setInputRestrictions (6, "0123456789.");
+    bpmEdit.setJustification (juce::Justification::centred);
+    bpmEdit.setIndents (0, 0);
+    bpmEdit.setFont (font (14.0f, 600));
+    bpmEdit.setTooltip (u8 ("Tempo commun de la session. Entr\xc3\xa9" "e pour l'envoyer \xc3\xa0 tout le monde."));
+    auto applyBpm = [this]
+    {
+        const double v = bpmEdit.getText().getDoubleValue();
+        if (v >= 20.0 && v <= 999.0 && proc.getSession().getStatus() == lh::Session::Status::online
+            && std::abs (v - proc.getSession().getSharedBpm()) > 1.0e-3)
+            proc.getSession().setSharedBpm (v);
+        refresh();
+    };
+    bpmEdit.onReturnKey = [this, applyBpm] { applyBpm(); bpmEdit.unfocusAllComponents(); };
+    bpmEdit.onFocusLost = applyBpm;
 
     connectBtn.onClick = [this]
     {
@@ -299,13 +598,20 @@ LocalHeartEditor::LocalHeartEditor (LocalHeartProcessor& p)
     };
     addAndMakeVisible (connectBtn);
 
-    statusLbl.setColour (juce::Label::textColourId, dimText);
+    statusLbl.setFont (font (12.0f, 500));
+    statusLbl.setJustificationType (juce::Justification::centredRight);
+    statusLbl.setMinimumHorizontalScale (0.7f);
     addAndMakeVisible (statusLbl);
 
-    loopLbl.setText ("Boucle", juce::dontSendNotification);
-    loopLbl.setColour (juce::Label::textColourId, dimText);
-    loopLbl.setJustificationType (juce::Justification::centredRight);
-    addAndMakeVisible (loopLbl);
+    // Barre de piste
+    setupCapsLabel (trackLbl, "PISTE");
+    setupCapsLabel (loopLbl, "BOUCLE");
+    setupCapsLabel (gridLbl, "GRILLE");
+    setupEdit (trackEdit, proc.getTrackId());
+    trackEdit.setFont (font (13.5f, 600));
+    trackEdit.onReturnKey = [this] { proc.setTrackId (trackEdit.getText()); trackEdit.unfocusAllComponents(); };
+    trackEdit.onFocusLost = [this] { proc.setTrackId (trackEdit.getText()); };
+
     loopBox.addItem ("1 mesure", 4);
     loopBox.addItem ("2 mesures", 8);
     loopBox.addItem ("4 mesures", 16);
@@ -318,10 +624,6 @@ LocalHeartEditor::LocalHeartEditor (LocalHeartProcessor& p)
     };
     addAndMakeVisible (loopBox);
 
-    gridLbl.setText ("Grille", juce::dontSendNotification);
-    gridLbl.setColour (juce::Label::textColourId, dimText);
-    gridLbl.setJustificationType (juce::Justification::centredRight);
-    addAndMakeVisible (gridLbl);
     gridBox.addItem ("1/4", 1);
     gridBox.addItem ("1/8", 2);
     gridBox.addItem ("1/16", 4);
@@ -330,50 +632,82 @@ LocalHeartEditor::LocalHeartEditor (LocalHeartProcessor& p)
     gridBox.onChange = [this] { pianoRoll.gridBeats = 1.0 / juce::jmax (1, gridBox.getSelectedId()); pianoRoll.repaint(); };
     addAndMakeVisible (gridBox);
 
-    trackStatusLbl.setColour (juce::Label::textColourId, dimText);
+    toolDraw    = std::make_unique<ToolButton> (u8 ("Crayon : poser, d\xc3\xa9placer, allonger (bord droit)"), pencilIcon());
+    toolCut     = std::make_unique<ToolButton> (u8 ("Couper : clic sur une note pour la couper en deux"), scissorsIcon());
+    toolChop    = std::make_unique<ToolButton> (u8 ("Chop : clic sur une note pour la hacher selon la grille"), chopIcon());
+    toolStretch = std::make_unique<ToolButton> (u8 ("\xc3\x89tirer : glisser une note pour l'allonger, ou glisser dans le vide pour \xc3\xa9tirer tout le motif"), stretchIcon());
+    toolDraw->onClick    = [this] { setTool (SharedPianoRoll::Tool::draw); };
+    toolCut->onClick     = [this] { setTool (SharedPianoRoll::Tool::cut); };
+    toolChop->onClick    = [this] { setTool (SharedPianoRoll::Tool::chop); };
+    toolStretch->onClick = [this] { setTool (SharedPianoRoll::Tool::stretch); };
+    for (auto* b : { toolDraw.get(), toolCut.get(), toolChop.get(), toolStretch.get() })
+        addAndMakeVisible (b);
+
+    x2Btn.setTooltip (u8 ("\xc3\x89tirer tout le motif (2 fois plus long)"));
+    half2Btn.setTooltip (u8 ("Compresser tout le motif (2 fois plus court)"));
+    x2Btn.onClick = [this] { pianoRoll.scaleAll (2.0); };
+    half2Btn.onClick = [this] { pianoRoll.scaleAll (0.5); };
+    addAndMakeVisible (x2Btn);
+    addAndMakeVisible (half2Btn);
+
+    trackStatusLbl.setFont (font (12.5f, 500));
+    trackStatusLbl.setJustificationType (juce::Justification::centredRight);
+    trackStatusLbl.setMinimumHorizontalScale (0.7f);
     addAndMakeVisible (trackStatusLbl);
 
-    rackTitle.setText ("RACK DE LA PISTE", juce::dontSendNotification);
-    rackTitle.setFont (juce::FontOptions (12.0f, juce::Font::bold));
-    rackTitle.setColour (juce::Label::textColourId, dimText);
+    // Rack
+    rackTitle.setText ("RACK", juce::dontSendNotification);
+    rackTitle.setFont (caps (10.5f));
+    rackTitle.setColour (juce::Label::textColourId, mint);
+    rackTitle.setBorderSize ({ 0, 2, 0, 0 });
     addAndMakeVisible (rackTitle);
 
     for (int i = 0; i < lh::kNumSlots; ++i)
     {
         auto& r = rows[(size_t) i];
-        r.label.setText (i == 0 ? "Instrument" : "Effet " + juce::String (i), juce::dontSendNotification);
-        r.label.setColour (juce::Label::textColourId, dimText);
-        r.label.setFont (juce::FontOptions (12.0f));
+        r.label.setText (i == 0 ? "INSTRUMENT" : "EFFET " + juce::String (i), juce::dontSendNotification);
+        r.label.setFont (caps (9.5f));
+        r.label.setColour (juce::Label::textColourId, dim);
+        r.label.setBorderSize ({ 0, 2, 0, 0 });
         addAndMakeVisible (r.label);
+        r.hint.setFont (font (10.5f, 500));
+        r.hint.setJustificationType (juce::Justification::centredRight);
+        r.hint.setBorderSize ({ 0, 0, 0, 2 });
+        addAndMakeVisible (r.hint);
         r.pluginBtn.onClick = [this, i] { showPluginMenu (i); };
         r.editBtn.onClick = [this, i] { proc.openPluginWindow (i); };
         r.removeBtn.onClick = [this, i] { proc.removePlugin (i); };
+        r.editBtn.setTooltip ("Ouvrir l'interface du plugin");
+        r.removeBtn.setTooltip ("Retirer");
         addAndMakeVisible (r.pluginBtn);
         addAndMakeVisible (r.editBtn);
         addAndMakeVisible (r.removeBtn);
     }
 
-    scanBtn.setButtonText ("Scanner mes plugins");
     scanBtn.onClick = [this] { proc.getLibrary().startScan(); };
     addAndMakeVisible (scanBtn);
-    scanLbl.setColour (juce::Label::textColourId, dimText);
-    scanLbl.setFont (juce::FontOptions (11.0f));
+    scanLbl.setFont (font (11.0f, 500));
+    scanLbl.setColour (juce::Label::textColourId, dim);
     scanLbl.setMinimumHorizontalScale (0.6f);
+    scanLbl.setBorderSize ({ 0, 2, 0, 0 });
     addAndMakeVisible (scanLbl);
 
+    pianoRoll.colourForUser = [this] (const juce::String& id) { return colourForUser (id); };
     viewport.setViewedComponent (&pianoRoll, false);
     viewport.setScrollBarsShown (true, false);
+    viewport.setScrollBarThickness (8);
     addAndMakeVisible (viewport);
 
     proc.addChangeListener (this);
     proc.getSession().addChangeListener (this);
     proc.getLibrary().addChangeListener (this);
 
+    setTool (SharedPianoRoll::Tool::draw);
     setResizable (true, true);
-    setResizeLimits (900, 560, 2400, 1600);
-    setSize (1160, 700);
+    setResizeLimits (1000, 620, 2600, 1700);
+    setSize (1240, 780);
 
-    viewport.setViewPosition (0, pianoRoll.pitchToY (84));
+    viewport.setViewPosition (0, pianoRoll.pitchToY (86));
     refresh();
     startTimerHz (30);
 }
@@ -387,50 +721,138 @@ LocalHeartEditor::~LocalHeartEditor()
     setLookAndFeel (nullptr);
 }
 
+juce::Colour LocalHeartEditor::colourForUser (const juce::String& id) const
+{
+    auto& s = proc.getSession();
+    if (id.isEmpty() || id == s.getMyId()) return text;     // tes notes : blanc
+    int i = 0;
+    for (auto& [uid, u] : s.getUsers())
+    {
+        if (uid == s.getMyId()) continue;
+        if (uid == id) return userPalette[i % 6];
+        ++i;
+    }
+    return juce::Colour (0xff6f8a7c);                       // auteur parti
+}
+
+void LocalHeartEditor::setTool (SharedPianoRoll::Tool t)
+{
+    pianoRoll.tool = t;
+    toolDraw->setToggleState (t == SharedPianoRoll::Tool::draw, juce::dontSendNotification);
+    toolCut->setToggleState (t == SharedPianoRoll::Tool::cut, juce::dontSendNotification);
+    toolChop->setToggleState (t == SharedPianoRoll::Tool::chop, juce::dontSendNotification);
+    toolStretch->setToggleState (t == SharedPianoRoll::Tool::stretch, juce::dontSendNotification);
+    pianoRoll.repaint();
+}
+
+//==============================================================================
 void LocalHeartEditor::paint (juce::Graphics& g)
 {
     g.fillAll (bg);
-    g.setColour (panel);
-    g.fillRect (0, 0, getWidth(), 92);
-    g.fillRect (0, 92, 280, getHeight() - 92);
-    g.setColour (juce::Colour (0xff2c3038));
-    g.drawHorizontalLine (92, 0.0f, (float) getWidth());
-    g.drawVerticalLine (280, 92.0f, (float) getHeight());
 
+    // En-tête
+    g.setColour (panel);
+    g.fillRect (headerArea);
+    g.setColour (lineSoft);
+    g.drawHorizontalLine (headerArea.getBottom() - 1, 0.0f, (float) getWidth());
+    paintBrand (g, brandArea);
+    g.drawVerticalLine (brandArea.getRight() + 12, (float) headerArea.getY() + 16.0f, (float) headerArea.getBottom() - 16.0f);
     paintUsers (g, usersArea);
 
-    // Règle (numéros de mesures)
-    const double L = proc.getTrack().loopBeats;
-    g.setColour (panel2);
-    g.fillRect (rulerArea);
-    g.setFont (11.0f);
-    for (int bar = 0; bar < (int) std::ceil (L / 4.0); ++bar)
+    // Rack
+    g.setColour (panel);
+    g.fillRect (rackArea);
+    g.setColour (lineSoft);
+    g.drawVerticalLine (rackArea.getRight() - 1, (float) rackArea.getY(), (float) rackArea.getBottom());
+
+    // Barre de scan
+    auto& lib = proc.getLibrary();
+    if (lib.isScanning())
     {
-        const int x = rulerArea.getX() + (int) pianoRoll.beatToX (bar * 4.0);
-        g.setColour (dimText);
-        g.drawText (juce::String (bar + 1), x + 4, rulerArea.getY(), 40, rulerArea.getHeight(), juce::Justification::centredLeft);
-        g.setColour (juce::Colour (0xff474c57));
-        g.drawVerticalLine (x, (float) rulerArea.getY(), (float) rulerArea.getBottom());
+        g.setColour (lineSoft);
+        g.fillRoundedRectangle (scanBarArea.toFloat(), 1.5f);
+        g.setColour (greenHi);
+        g.fillRoundedRectangle (scanBarArea.toFloat().withWidth (scanBarArea.getWidth() * lib.getProgress()), 1.5f);
     }
+
+    // Règle
+    const double L = proc.getTrack().loopBeats;
+    g.setColour (panel);
+    g.fillRect (rulerArea);
+    for (double b = 0.0; b < L - 1.0e-6; b += 1.0)
+    {
+        const int x = rulerArea.getX() + (int) pianoRoll.beatToX (b);
+        const bool bar = std::fmod (b, 4.0) < 1.0e-6;
+        g.setColour (bar ? greenHi.withAlpha (0.8f) : line);
+        if (bar) g.fillRect (x, rulerArea.getY() + 5, 2, rulerArea.getHeight() - 5);
+        else     g.fillRect (x, rulerArea.getBottom() - 6, 1, 6);
+        if (bar)
+        {
+            g.setColour (text.withAlpha (0.85f));
+            g.setFont (font (11.0f, 600));
+            g.drawText (juce::String ((int) (b / 4.0) + 1), x + 7, rulerArea.getY(), 40, rulerArea.getHeight(), juce::Justification::centredLeft);
+        }
+    }
+    g.setColour (juce::Colours::black);
+    g.fillRect (rulerArea.getX(), rulerArea.getY(), SharedPianoRoll::keysW, rulerArea.getHeight());
     if (proc.isPlaying())
     {
         const double pos = std::fmod (std::fmod (proc.getPpq(), L) + L, L);
-        g.setColour (accent);
         const float x = (float) (rulerArea.getX() + pianoRoll.beatToX (pos));
-        g.fillRect (x - 1.0f, (float) rulerArea.getY(), 3.0f, (float) rulerArea.getHeight());
+        juce::Path tri;
+        tri.addTriangle (x - 6.0f, (float) rulerArea.getY() + 4.0f, x + 6.0f, (float) rulerArea.getY() + 4.0f,
+                         x, (float) rulerArea.getBottom() - 4.0f);
+        g.setColour (mint);
+        g.fillPath (tri);
     }
+}
+
+void LocalHeartEditor::paintBrand (juce::Graphics& g, juce::Rectangle<int> area)
+{
+    // Logo (la main) au-dessus du nom
+    const float d = 54.0f;
+    juce::Rectangle<float> badge (area.getCentreX() - d * 0.5f, (float) area.getY() + 12.0f, d, d);
+    g.setColour (juce::Colours::white);
+    g.fillEllipse (badge);
+    if (logo.isValid())
+    {
+        juce::Graphics::ScopedSaveState ss (g);
+        juce::Path clipPath;
+        clipPath.addEllipse (badge);
+        g.reduceClipRegion (clipPath);
+        g.drawImage (logo, badge.reduced (3.0f), juce::RectanglePlacement::centred);
+    }
+    g.setColour (greenHi);
+    g.drawEllipse (badge.expanded (2.0f), 1.6f);
+
+    // Nom : « local » blanc + « Heart » vert clair
+    auto f = font (18.0f, 700, -0.03f);
+    const juce::String a ("local"), b ("Heart");
+    const int wa = juce::GlyphArrangement::getStringWidthInt (f, a);
+    const int wb = juce::GlyphArrangement::getStringWidthInt (f, b);
+    const int x0 = area.getCentreX() - (wa + wb) / 2;
+    const int y0 = (int) badge.getBottom() + 8;
+    g.setFont (f);
+    g.setColour (text);
+    g.drawText (a, x0, y0, wa + 4, 22, juce::Justification::centredLeft);
+    g.setColour (mint);
+    g.drawText (b, x0 + wa, y0, wb + 4, 22, juce::Justification::centredLeft);
+
+    g.setFont (caps (8.0f));
+    g.setColour (faint);
+    g.drawText ("SESSION LIVE", area.withY (y0 + 22).withHeight (12), juce::Justification::centredTop);
 }
 
 void LocalHeartEditor::paintUsers (juce::Graphics& g, juce::Rectangle<int> area)
 {
     auto& s = proc.getSession();
-    g.setFont (12.0f);
     int x = area.getX();
 
     if (s.getUsers().empty())
     {
-        g.setColour (dimText);
-        g.drawText (juce::CharPointer_UTF8 ("Personne connect\xc3\xa9 \xe2\x80\x94 entre un serveur et un salon, puis Connecter."),
+        g.setFont (font (12.0f, 400));
+        g.setColour (dim);
+        g.drawText (u8 ("Personne connect\xc3\xa9 \xe2\x80\x94 entre le serveur et un salon, puis Connecter."),
                     area, juce::Justification::centredLeft);
         return;
     }
@@ -439,85 +861,119 @@ void LocalHeartEditor::paintUsers (juce::Graphics& g, juce::Rectangle<int> area)
     {
         const bool me = id == s.getMyId();
         auto label = u.name + (me ? " (toi)" : "");
-        auto focus = u.focus.isNotEmpty() ? u.focus : juce::String (juce::String::fromUTF8 ("…"));
-        const int w = juce::jmax (GlyphW (label), GlyphW (focus)) + 30;
-        juce::Rectangle<int> chip (x, area.getY() + 2, w, area.getHeight() - 4);
+        auto focus = u.focus.isNotEmpty() ? u.focus : u8 ("\xe2\x80\xa6");
+        auto fName = font (12.0f, 600), fFocus = font (10.5f, 400);
+        const int w = juce::jmax (juce::GlyphArrangement::getStringWidthInt (fName, label),
+                                  juce::GlyphArrangement::getStringWidthInt (fFocus, focus)) + 38;
+        juce::Rectangle<int> chip (x, area.getY() + 1, w, area.getHeight() - 2);
         if (chip.getRight() > area.getRight()) break;
         g.setColour (panel2);
-        g.fillRoundedRectangle (chip.toFloat(), 6.0f);
-        g.setColour (u.colour);
-        g.fillEllipse ((float) chip.getX() + 8.0f, (float) chip.getCentreY() - 5.0f, 10.0f, 10.0f);
-        g.setColour (textCol);
-        g.setFont (juce::FontOptions (12.0f, juce::Font::bold));
-        g.drawText (label, chip.getX() + 24, chip.getY() + 2, w - 26, chip.getHeight() / 2, juce::Justification::centredLeft);
-        g.setColour (dimText);
-        g.setFont (juce::FontOptions (11.0f));
-        g.drawText (focus, chip.getX() + 24, chip.getCentreY(), w - 26, chip.getHeight() / 2 - 2, juce::Justification::centredLeft);
+        g.fillRoundedRectangle (chip.toFloat(), 8.0f);
+        g.setColour (line);
+        g.drawRoundedRectangle (chip.toFloat().reduced (0.5f), 8.0f, 1.0f);
+        g.setColour (colourForUser (id));
+        g.fillEllipse ((float) chip.getX() + 11.0f, (float) chip.getCentreY() - 4.5f, 9.0f, 9.0f);
+        g.setColour (text);
+        g.setFont (fName);
+        g.drawText (label, chip.getX() + 28, chip.getY() + 3, w - 32, chip.getHeight() / 2 - 1, juce::Justification::bottomLeft);
+        g.setColour (dim);
+        g.setFont (fFocus);
+        g.drawText (focus, chip.getX() + 28, chip.getCentreY() + 1, w - 32, chip.getHeight() / 2 - 4, juce::Justification::topLeft);
         x += w + 8;
     }
-}
-
-int LocalHeartEditor::GlyphW (const juce::String& s)
-{
-    return juce::GlyphArrangement::getStringWidthInt (juce::Font (juce::FontOptions (12.0f, juce::Font::bold)), s);
 }
 
 void LocalHeartEditor::resized()
 {
     auto r = getLocalBounds();
 
-    // Ligne 1 : connexion
-    auto top = r.removeFromTop (48).reduced (10, 8);
-    title.setBounds (top.removeFromLeft (130));
-    connectBtn.setBounds (top.removeFromRight (110));
-    top.removeFromRight (8);
-    nameEdit.setBounds (top.removeFromRight (120));
-    nameLbl.setBounds (top.removeFromRight (56));
-    roomEdit.setBounds (top.removeFromRight (120));
-    roomLbl.setBounds (top.removeFromRight (50));
-    serverLbl.setBounds (top.removeFromLeft (60));
-    serverEdit.setBounds (top.removeFromLeft (juce::jmax (160, top.getWidth() - 10)));
+    // --- En-tête --------------------------------------------------------------
+    headerArea = r.removeFromTop (124);
+    auto head = headerArea.reduced (18, 0);
+    brandArea = head.removeFromLeft (118);
+    head.removeFromLeft (30);
 
-    // Ligne 2 : participants + statut
-    auto line2 = r.removeFromTop (44).reduced (10, 4);
-    statusLbl.setBounds (line2.removeFromRight (330));
-    usersArea = line2;
+    auto labels = head.withY (headerArea.getY() + 16).withHeight (16);
+    auto fields = head.withY (headerArea.getY() + 34).withHeight (34);
 
-    // Colonne gauche : rack
-    auto left = r.removeFromLeft (280).reduced (10, 10);
-    rackTitle.setBounds (left.removeFromTop (20));
-    left.removeFromTop (4);
+    auto pair = [&] (int w, juce::Label& l, juce::Component& c, bool fromRight)
+    {
+        if (fromRight) { l.setBounds (labels.removeFromRight (w)); c.setBounds (fields.removeFromRight (w));
+                         labels.removeFromRight (10); fields.removeFromRight (10); }
+        else           { l.setBounds (labels.removeFromLeft (w));  c.setBounds (fields.removeFromLeft (w)); }
+    };
+
+    connectBtn.setBounds (fields.removeFromRight (132));
+    labels.removeFromRight (132);
+    labels.removeFromRight (12); fields.removeFromRight (12);
+    pair (72, bpmLbl, bpmEdit, true);
+    pair (132, nameLbl, nameEdit, true);
+    pair (132, roomLbl, roomEdit, true);
+    pair (fields.getWidth(), serverLbl, serverEdit, false);
+
+    auto rowB = head.withY (headerArea.getY() + 78).withHeight (34);
+    statusLbl.setBounds (rowB.removeFromRight (300));
+    usersArea = rowB;
+
+    // --- Rack -----------------------------------------------------------------
+    rackArea = r.removeFromLeft (280);
+    auto left = rackArea.reduced (18, 18);
+    rackTitle.setBounds (left.removeFromTop (16));
+    left.removeFromTop (10);
     for (auto& row : rows)
     {
-        row.label.setBounds (left.removeFromTop (16));
-        auto line = left.removeFromTop (30);
-        row.removeBtn.setBounds (line.removeFromRight (30));
-        line.removeFromRight (4);
-        row.editBtn.setBounds (line.removeFromRight (60));
-        line.removeFromRight (4);
-        row.pluginBtn.setBounds (line);
-        left.removeFromTop (8);
+        auto top = left.removeFromTop (16);
+        row.hint.setBounds (top.removeFromRight (140));
+        row.label.setBounds (top);
+        left.removeFromTop (4);
+        auto ln = left.removeFromTop (34);
+        row.removeBtn.setBounds (ln.removeFromRight (34));
+        ln.removeFromRight (6);
+        row.editBtn.setBounds (ln.removeFromRight (64));
+        ln.removeFromRight (6);
+        row.pluginBtn.setBounds (ln);
+        left.removeFromTop (14);
     }
-    left.removeFromTop (6);
-    scanBtn.setBounds (left.removeFromTop (30));
-    scanLbl.setBounds (left.removeFromTop (34));
+    left.removeFromTop (4);
+    scanBtn.setBounds (left.removeFromTop (34));
+    left.removeFromTop (8);
+    scanBarArea = left.removeFromTop (3);
+    left.removeFromTop (4);
+    scanLbl.setBounds (left.removeFromTop (30));
 
-    // Barre de piste
-    auto bar = r.removeFromTop (40).reduced (10, 6);
-    trackLbl.setBounds (bar.removeFromLeft (44));
-    trackEdit.setBounds (bar.removeFromLeft (150));
-    loopLbl.setBounds (bar.removeFromLeft (64));
-    loopBox.setBounds (bar.removeFromLeft (110));
-    gridLbl.setBounds (bar.removeFromLeft (56));
-    gridBox.setBounds (bar.removeFromLeft (80));
-    bar.removeFromLeft (12);
-    trackStatusLbl.setBounds (bar);
+    // --- Barre de piste -------------------------------------------------------
+    trackBarArea = r.removeFromTop (70);
+    auto bar = trackBarArea.reduced (16, 0);
+    auto barLabels = bar.withY (trackBarArea.getY() + 10).withHeight (16);
+    auto barFields = bar.withY (trackBarArea.getY() + 28).withHeight (32);
 
-    // Règle + piano roll
-    auto roll = r.reduced (6, 0).withTrimmedBottom (6);
-    rulerArea = roll.removeFromTop (20);
-    viewport.setBounds (roll);
-    const int innerW = roll.getWidth() - viewport.getScrollBarThickness();
+    auto col = [&] (int w, juce::Label* l, juce::Component* c)
+    {
+        if (l != nullptr) l->setBounds (barLabels.removeFromLeft (w)); else barLabels.removeFromLeft (w);
+        if (c != nullptr) c->setBounds (barFields.removeFromLeft (w)); else barFields.removeFromLeft (w);
+        barLabels.removeFromLeft (10);
+        barFields.removeFromLeft (10);
+    };
+    col (160, &trackLbl, &trackEdit);
+    col (120, &loopLbl, &loopBox);
+    col (80, &gridLbl, &gridBox);
+    barFields.removeFromLeft (10);
+    for (auto* b : { toolDraw.get(), toolCut.get(), toolChop.get(), toolStretch.get() })
+    {
+        b->setBounds (barFields.removeFromLeft (34));
+        barFields.removeFromLeft (4);
+    }
+    barFields.removeFromLeft (10);
+    x2Btn.setBounds (barFields.removeFromLeft (42));
+    barFields.removeFromLeft (4);
+    half2Btn.setBounds (barFields.removeFromLeft (42));
+    barFields.removeFromLeft (16);
+    trackStatusLbl.setBounds (barFields);
+
+    // --- Règle + piano roll ---------------------------------------------------
+    rulerArea = r.removeFromTop (24);
+    viewport.setBounds (r);
+    const int innerW = r.getWidth() - viewport.getScrollBarThickness();
     pianoRoll.setSize (innerW, 128 * SharedPianoRoll::rowH);
     rulerArea.setWidth (innerW);
 }
@@ -525,13 +981,21 @@ void LocalHeartEditor::resized()
 void LocalHeartEditor::refresh()
 {
     auto& s = proc.getSession();
-    connectBtn.setButtonText (s.getStatus() == lh::Session::Status::offline ? "Connecter" : juce::String (juce::CharPointer_UTF8 ("D\xc3\xa9" "connecter")));
-    connectBtn.setColour (juce::TextButton::buttonColourId, s.getStatus() == lh::Session::Status::online ? okCol.darker (0.6f) : panel2);
+    const bool online = s.getStatus() == lh::Session::Status::online;
+    connectBtn.setButtonText (s.getStatus() == lh::Session::Status::offline ? "Connecter" : u8 ("D\xc3\xa9" "connecter"));
+    connectBtn.setColour (juce::TextButton::buttonColourId, online ? green : panel2);
     statusLbl.setText (s.getStatusText(), juce::dontSendNotification);
-    statusLbl.setColour (juce::Label::textColourId, s.getStatus() == lh::Session::Status::online ? okCol : dimText);
+    statusLbl.setColour (juce::Label::textColourId, online ? mint : dim);
 
     if (! trackEdit.hasKeyboardFocus (true))
         trackEdit.setText (proc.getTrackId(), false);
+
+    // BPM : celui de la session, sinon celui de FL
+    if (! bpmEdit.hasKeyboardFocus (true))
+    {
+        const double b = s.getSharedBpm() > 0.0 ? s.getSharedBpm() : proc.getBpm();
+        bpmEdit.setText (juce::String (b, std::abs (b - std::round (b)) < 1.0e-3 ? 0 : 2), false);
+    }
 
     loopBox.setSelectedId ((int) proc.getTrack().loopBeats, juce::dontSendNotification);
 
@@ -542,43 +1006,63 @@ void LocalHeartEditor::refresh()
         auto& row = rows[(size_t) i];
         auto& slot = t.slots[(size_t) i];
         auto st = proc.getSlotStatus (i);
-        juce::String text = slot.used ? slot.pluginName() : juce::String (juce::String::fromUTF8 ("+ Choisir…"));
+        juce::String txt = slot.used ? slot.pluginName() : (i == 0 ? u8 ("+ Choisir un instrument") : u8 ("+ Ajouter un effet"));
+        juce::String hint;
         if (st == LocalHeartProcessor::SlotStatus::missing)
         {
-            text = juce::String (juce::CharPointer_UTF8 ("\xe2\x9a\xa0 ")) + text + " (pas chez toi)";
+            hint = "pas chez toi";
             anyMissing = true;
         }
-        row.pluginBtn.setButtonText (text);
+        else if (i == 0 && ! slot.used)
+            hint = u8 ("piano int\xc3\xa9gr\xc3\xa9 actif");
+        else if (slot.used && slot.by.isNotEmpty() && slot.by != s.getMyId() && s.nameFor (slot.by).isNotEmpty())
+            hint = "par " + s.nameFor (slot.by);
+
+        row.pluginBtn.setButtonText (txt);
         row.pluginBtn.setColour (juce::TextButton::textColourOffId,
-                                 st == LocalHeartProcessor::SlotStatus::missing ? warn
-                                 : slot.used ? textCol : dimText);
-        auto who = s.nameFor (slot.by);
-        row.pluginBtn.setTooltip (slot.used ? slot.pluginName() + (who.isNotEmpty() ? juce::String::fromUTF8 (" · ajouté par ") + who : juce::String()) : juce::String());
+                                 st == LocalHeartProcessor::SlotStatus::missing ? warn : slot.used ? text : dim);
+        row.hint.setText (hint, juce::dontSendNotification);
+        row.hint.setColour (juce::Label::textColourId, st == LocalHeartProcessor::SlotStatus::missing ? warn : mint.withAlpha (0.75f));
         row.editBtn.setEnabled (st == LocalHeartProcessor::SlotStatus::local);
         row.removeBtn.setEnabled (slot.used);
     }
 
+    // Ligne d'état de la piste
     juce::String status;
+    juce::Colour statusCol = dim;
+    const double sb = s.getSharedBpm(), fb = proc.getBpm();
     if (anyMissing)
+    {
         status = proc.getRenderStatus().isNotEmpty() ? proc.getRenderStatus()
-                                                     : juce::String ("Plugins manquants : le son viendra d'un autre participant");
-    else if (! t.slots[0].used)
-        status = "Choisis un instrument dans le rack, puis dessine des notes.";
-    else
-        status = juce::String (juce::CharPointer_UTF8 ("Tout est jou\xc3\xa9 en local"))
-               + (proc.getRenderStatus().isNotEmpty() ? juce::String (juce::CharPointer_UTF8 (" \xc2\xb7 ")) + proc.getRenderStatus() : juce::String());
+                                                     : u8 ("Plugin manquant : le son vient d'un autre participant");
+        statusCol = warn;
+    }
+    else if (online && sb > 0.0 && std::abs (sb - fb) > 0.05)
+    {
+        status = u8 ("FL est \xc3\xa0 ") + juce::String (fb, 1) + u8 (" BPM \xe2\x80\x94 mets FL \xc3\xa0 ")
+               + juce::String (sb, 1) + " (tempo de la session)";
+        statusCol = warn;
+    }
+    else if (proc.getRenderStatus().isNotEmpty())
+        status = proc.getRenderStatus();
+    else if (online && sb > 0.0)
+    {
+        status = u8 ("Cal\xc3\xa9 sur ") + juce::String (sb, 1) + " BPM";
+        statusCol = mint.withAlpha (0.85f);
+    }
     trackStatusLbl.setText (status, juce::dontSendNotification);
-    trackStatusLbl.setColour (juce::Label::textColourId, anyMissing ? warn : dimText);
+    trackStatusLbl.setColour (juce::Label::textColourId, statusCol);
 
     auto& lib = proc.getLibrary();
     scanBtn.setEnabled (! lib.isScanning());
-    scanLbl.setText (lib.isScanning() ? lib.getScanText() + " (" + juce::String ((int) (lib.getProgress() * 100)) + " %)"
+    scanBtn.setButtonText (lib.isScanning() ? u8 ("Scan en cours\xe2\x80\xa6") : juce::String ("Scanner les nouveaux plugins"));
+    scanLbl.setText (lib.isScanning() ? lib.getScanText() + "   " + juce::String ((int) (lib.getProgress() * 100)) + " %"
                                       : lib.getScanText().isNotEmpty() ? lib.getScanText()
-                                      : juce::String (lib.getTypes().size()) + " plugins connus",
+                                      : juce::String (lib.getNumKnown()) + " plugins",
                      juce::dontSendNotification);
 
     pianoRoll.repaint();
-    repaint (usersArea);
+    repaint();
 }
 
 void LocalHeartEditor::changeListenerCallback (juce::ChangeBroadcaster*)
@@ -588,11 +1072,12 @@ void LocalHeartEditor::changeListenerCallback (juce::ChangeBroadcaster*)
 
 void LocalHeartEditor::timerCallback()
 {
-    if (proc.isPlaying() || ! proc.getSession().getUsers().empty())
+    if (proc.isPlaying() || ! proc.getSession().getUsers().empty() || proc.getAuditionPitch() >= 0)
     {
         pianoRoll.repaint();
         repaint (rulerArea);
     }
+    if (++ticks % 15 == 0) refresh();   // tempo de FL, etc.
 }
 
 void LocalHeartEditor::showPluginMenu (int slot)
@@ -606,21 +1091,17 @@ void LocalHeartEditor::showPluginMenu (int slot)
     {
         if ((slot == 0) != d.isInstrument) continue;
         flat.add (d);
-        byMaker[d.manufacturerName.isNotEmpty() ? d.manufacturerName : juce::String ("?")]
-            .addItem (flat.size(), d.name + "  (" + d.pluginFormatName + ")");
+        byMaker[d.manufacturerName.isNotEmpty() ? d.manufacturerName : juce::String ("Autres")]
+            .addItem (flat.size(), d.name + "   " + d.pluginFormatName);
     }
 
     if (flat.isEmpty())
-    {
-        menu.addItem (-1, juce::CharPointer_UTF8 ("Aucun plugin trouv\xc3\xa9 : clique sur \xc2\xab Scanner mes plugins \xc2\xbb"), false);
-    }
+        menu.addItem (-1, u8 ("Aucun plugin : clique sur \xc2\xab Scanner les nouveaux plugins \xc2\xbb"), false);
     else
-    {
         for (auto& [maker, sub] : byMaker)
             menu.addSubMenu (maker, sub);
-    }
 
-    proc.getSession().setPresence (juce::String::fromUTF8 ("Choisit un plugin · ") + proc.getTrackId(), proc.getTrackId(), false, 0, 0);
+    proc.getSession().setPresence (u8 ("Choisit un plugin \xc2\xb7 ") + proc.getTrackId(), proc.getTrackId(), false, 0, 0);
 
     menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&rows[(size_t) slot].pluginBtn),
                         [this, slot, flat] (int result)

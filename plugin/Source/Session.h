@@ -102,6 +102,10 @@ public:
     juce::Colour colourFor (const juce::String& userId) const;
     juce::String nameFor (const juce::String& userId) const;
 
+    /** Tempo commun du salon (0 = pas encore défini). */
+    double getSharedBpm() const            { return sharedBpm; }
+    void setSharedBpm (double bpm);
+
     Track* getTrack (const juce::String& id);
     Track& ensureTrack (const juce::String& id);
 
@@ -153,6 +157,7 @@ private:
 
     std::map<juce::String, int> pending; // clé -> dernier seq local non confirmé
     int seq = 0;
+    double sharedBpm = 0.0;
 
     struct Incoming { bool binary; juce::String text; juce::MemoryBlock data; };
     std::mutex inLock;

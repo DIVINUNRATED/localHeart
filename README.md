@@ -6,6 +6,10 @@ Bosser à plusieurs sur les mêmes pistes, chacun dans son FL Studio, en direct.
 - **Rack partagé** (1 instrument + 4 effets par piste) : quand quelqu'un charge un plugin ou tourne un bouton, ça arrive chez l'autre.
 - **Plugins que tu n'as pas** : le son est calculé chez celui qui les a, puis envoyé à l'autre. Pendant la lecture, il est calé pile sur ton FL, donc **sans latence ressentie**.
 - **Présence** : en haut du plugin, tu vois qui est connecté et ce qu'il fait (« Piano roll · Lead », « Plugin Serum · Lead »…).
+- **Tu entends chaque note que tu poses**. Sans instrument choisi, c'est le **piano intégré** qui joue (tout le monde l'a, rien à installer).
+- **Outils** : crayon, couper, chop (hacher selon la grille), étirer (une note, ou tout le motif en glissant dans le vide), ×2 / ÷2.
+- **BPM de session** : un tempo commun pour le salon. Si ton FL n'est pas au même tempo, le plugin te le signale.
+- **Scan des plugins façon FL** : les infos sont lues sans charger les plugins (Audio Units et VST3 récents), puis gardées sur le disque.
 
 ```
  FL de toi (Mac)                                   FL de ton pote (Windows)

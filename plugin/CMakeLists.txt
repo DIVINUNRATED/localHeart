@@ -40,6 +40,17 @@ juce_add_plugin(localHeart
     AU_MAIN_TYPE kAudioUnitType_MusicDevice
     COPY_PLUGIN_AFTER_BUILD ${LH_COPY})
 
+juce_add_binary_data(lh_assets
+    HEADER_NAME BinaryData.h
+    NAMESPACE BinaryData
+    SOURCES
+        Resources/Inter-400.ttf
+        Resources/Inter-500.ttf
+        Resources/Inter-600.ttf
+        Resources/Inter-700.ttf
+        Resources/logo-hand.png)
+set_target_properties(lh_assets PROPERTIES POSITION_INDEPENDENT_CODE ON)
+
 target_sources(localHeart PRIVATE
     Source/PluginProcessor.cpp
     Source/PluginEditor.cpp
@@ -66,6 +77,7 @@ target_compile_definitions(localHeart PUBLIC
 
 target_link_libraries(localHeart
     PRIVATE
+        lh_assets
         juce::juce_audio_utils
         juce::juce_audio_processors
         juce::juce_gui_extra

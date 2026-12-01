@@ -2,13 +2,16 @@
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_gui_extra/juce_gui_extra.h>
 #include "PluginProcessor.h"
+#include "Theme.h"
 
 //==============================================================================
-// Piano roll partagé : tout le monde écrit dans les mêmes notes, et on voit
-// la souris des autres en direct.
+// Piano roll partagé : tout le monde écrit dans les mêmes notes, on voit la souris
+// des autres en direct, et on entend chaque note qu'on pose.
 class SharedPianoRoll : public juce::Component
 {
 public:
+    enum class Tool { draw, cut, chop, stretch };
+
     explicit SharedPianoRoll (LocalHeartProcessor&);
 
     void paint (juce::Graphics&) override;
@@ -19,25 +22,48 @@ public:
     void mouseExit (const juce::MouseEvent&) override;
     void mouseDoubleClick (const juce::MouseEvent&) override;
 
+    Tool tool = Tool::draw;
     double gridBeats = 0.25;
-    static constexpr int rowH = 12;
-    static constexpr int keysW = 44;
+    static constexpr int rowH = 13;
+    static constexpr int keysW = 66;
 
     double beatToX (double b) const;
     double xToBeat (double x) const;
     int pitchToY (int p) const   { return (127 - p) * rowH; }
     int yToPitch (int y) const   { return juce::jlimit (0, 127, 127 - y / rowH); }
 
+    /** Étire (f > 1) ou compresse (f < 1) toutes les notes de la boucle. */
+    void scaleAll (double factor);
+
+    std::function<juce::Colour (const juce::String& userId)> colourForUser;
+
 private:
     const lh::Note* noteAt (juce::Point<int>) const;
-    double snap (double b) const { return std::floor (b / gridBeats) * gridBeats; }
+    double snap (double b) const      { return std::floor (b / gridBeats + 1.0e-9) * gridBeats; }
+    double snapNear (double b) const  { return std::round (b / gridBeats) * gridBeats; }
     void sendPresence (const juce::MouseEvent*);
+    void paintKeyboard (juce::Graphics&, juce::Rectangle<int> clip);
+    void splitNote (const lh::Note&, double at);
+    void chopNote (const lh::Note&);
 
     LocalHeartProcessor& proc;
-    enum class Drag { none, move, resize } drag = Drag::none;
+    enum class Drag { none, move, resize, stretchAll, keyboard } drag = Drag::none;
     lh::Note dragNote;
-    double dragOffset = 0.0;
-    double lastLen = 1.0;
+    double dragOffset = 0.0, lastLen = 1.0;
+    double stretchFrom = 0.0, stretchFactor = 1.0;
+    juce::Point<int> hover { -1, -1 };
+    int lastAuditionPitch = -1;
+};
+
+//==============================================================================
+// Bouton d'outil avec icône dessinée
+class ToolButton : public juce::Button
+{
+public:
+    ToolButton (const juce::String& name, juce::Path icon);
+    void paintButton (juce::Graphics&, bool over, bool down) override;
+private:
+    juce::Path icon;
 };
 
 //==============================================================================
@@ -57,29 +83,35 @@ private:
     void timerCallback() override;
     void refresh();
     void showPluginMenu (int slot);
+    void paintBrand (juce::Graphics&, juce::Rectangle<int>);
     void paintUsers (juce::Graphics&, juce::Rectangle<int>);
-    static int GlyphW (const juce::String&);
+    void setTool (SharedPianoRoll::Tool);
+    juce::Colour colourForUser (const juce::String& id) const;
 
     LocalHeartProcessor& proc;
-    juce::LookAndFeel_V4 laf;
+    LHLookAndFeel laf;
+    juce::TooltipWindow tooltips { this, 500 };
+    juce::Image logo;
 
-    juce::Label title;
-    juce::TextEditor serverEdit, roomEdit, nameEdit, trackEdit;
-    juce::Label serverLbl, roomLbl, nameLbl, trackLbl, statusLbl, trackStatusLbl, loopLbl, gridLbl, scanLbl, rackTitle;
-    juce::TextButton connectBtn, scanBtn;
+    juce::TextEditor serverEdit, roomEdit, nameEdit, bpmEdit, trackEdit;
+    juce::Label serverLbl, roomLbl, nameLbl, bpmLbl, statusLbl, trackStatusLbl, scanLbl, rackTitle;
+    juce::TextButton connectBtn, scanBtn, x2Btn { juce::String::fromUTF8 ("\xc3\x97" "2") }, half2Btn { juce::String::fromUTF8 ("\xc3\xb7" "2") };
     juce::ComboBox loopBox, gridBox;
+    juce::Label trackLbl, loopLbl, gridLbl;
+    std::unique_ptr<ToolButton> toolDraw, toolCut, toolChop, toolStretch;
 
     struct SlotRow
     {
-        juce::Label label;
-        juce::TextButton pluginBtn, editBtn { "Ouvrir" }, removeBtn { "X" };
+        juce::Label label, hint;
+        juce::TextButton pluginBtn, editBtn { "Ouvrir" }, removeBtn { juce::String::fromUTF8 ("\xc3\x97") };
     };
     std::array<SlotRow, lh::kNumSlots> rows;
 
     SharedPianoRoll pianoRoll;
     juce::Viewport viewport;
 
-    juce::Rectangle<int> usersArea, rulerArea;
+    int ticks = 0;
+    juce::Rectangle<int> brandArea, usersArea, rulerArea, headerArea, trackBarArea, rackArea, scanBarArea;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (LocalHeartEditor)
 };

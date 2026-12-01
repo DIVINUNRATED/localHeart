@@ -224,6 +224,7 @@ juce::String Session::keyFor (const juce::var& op)
     if (type == "note_del") return "n|" + track + "|" + op.getProperty ("id", "").toString();
     if (type == "loop_len") return "l|" + track;
     if (type == "slot_set" || type == "slot_state") return "s|" + track + "|" + op.getProperty ("idx", 0).toString();
+    if (type == "bpm") return "bpm";
     if (type == "param") return "p|" + track + "|" + op.getProperty ("idx", 0).toString() + "|" + op.getProperty ("p", 0).toString();
     return {};
 }
@@ -277,9 +278,24 @@ void Session::publishTrack (const Track& t)
     }
 }
 
+void Session::setSharedBpm (double bpm)
+{
+    bpm = juce::jlimit (20.0, 999.0, bpm);
+    auto* o = new juce::DynamicObject();
+    o->setProperty ("type", "bpm");
+    o->setProperty ("bpm", bpm);
+    submit (juce::var (o));
+}
+
 void Session::applyOp (const juce::var& op, bool local)
 {
     auto type = op.getProperty ("type", "").toString();
+    if (type == "bpm")
+    {
+        sharedBpm = (double) op.getProperty ("bpm", 0.0);
+        sendChangeMessage();
+        return;
+    }
     auto trackId = op.getProperty ("track", "").toString();
     if (trackId.isEmpty()) return;
 
@@ -518,6 +534,8 @@ void Session::handleWelcome (const juce::var& msg)
             t.id = prop.name.toString();
             serverTracks[t.id] = t;
         }
+
+    sharedBpm = (double) msg.getProperty ("state", juce::var()).getProperty ("bpm", 0.0);
 
     std::vector<Track> toPublish;
     for (auto& [id, t] : tracks)

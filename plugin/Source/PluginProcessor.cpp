@@ -89,6 +89,7 @@ void LocalHeartProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
     currentBlockSize = samplesPerBlock;
     work.setSize (32, juce::jmax (samplesPerBlock, 4096));
     sequencer.reset();
+    builtin.prepare (sampleRate);
 
     const juce::ScopedLock sl (chainLock);
     for (auto& s : live)
@@ -131,6 +132,22 @@ void LocalHeartProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::
     genMidi.addEvents (midi, 0, n, 0); // les notes de FL passent aussi (en local seulement)
     midi.clear();
 
+    // Notes jouées à la souris dans le piano roll
+    {
+        const auto scope = audFifo.read (audFifo.getNumReady());
+        auto take = [&] (int start, int size)
+        {
+            for (int i = start; i < start + size; ++i)
+            {
+                auto& e = audBuf[(size_t) i];
+                genMidi.addEvent (e.on ? juce::MidiMessage::noteOn (1, e.pitch, (juce::uint8) e.vel)
+                                       : juce::MidiMessage::noteOff (1, e.pitch), 0);
+            }
+        };
+        take (scope.startIndex1, scope.blockSize1);
+        take (scope.startIndex2, scope.blockSize2);
+    }
+
     if (useRemote.load())
     {
         playRemote (buffer, n, playing, ppq, bpm);
@@ -145,6 +162,13 @@ void LocalHeartProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::
     work.clear();
 
     bool first = true;
+    if (! slot0Used.load())
+    {
+        // Pas d'instrument choisi : le piano intégré joue les notes
+        juce::AudioBuffer<float> view (work.getArrayOfWritePointers(), 2, n);
+        builtin.render (view, genMidi, n);
+        first = false;
+    }
     for (auto& s : live)
     {
         if (s.instance == nullptr) continue;
@@ -293,6 +317,7 @@ LocalHeartProcessor::SlotStatus LocalHeartProcessor::getSlotStatus (int i) const
 void LocalHeartProcessor::updateAvailability (bool forceRequest)
 {
     auto& t = getTrack();
+    slot0Used = t.slots[0].used;
     bool anyUsed = false, anyMissing = false;
     for (int i = 0; i < lh::kNumSlots; ++i)
     {
@@ -531,8 +556,41 @@ void LocalHeartProcessor::applyRemoteParam (int slot, int paramIndex, float valu
     applyingRemote = false;
 }
 
+void LocalHeartProcessor::pushAudition (bool on, int pitch, int vel)
+{
+    const auto scope = audFifo.write (1);
+    if (scope.blockSize1 > 0) audBuf[(size_t) scope.startIndex1] = { on, pitch, vel };
+    else if (scope.blockSize2 > 0) audBuf[(size_t) scope.startIndex2] = { on, pitch, vel };
+}
+
+void LocalHeartProcessor::auditionNote (int pitch, int velocity)
+{
+    pitch = juce::jlimit (0, 127, pitch);
+    pushAudition (true, pitch, velocity);
+    pendingOffs.push_back ({ juce::Time::getMillisecondCounter() + 280, pitch });
+    auditionPitch = pitch;
+    sendChangeMessage();
+}
+
 void LocalHeartProcessor::timerCallback()
 {
+    // 0) Fin des notes jouées à la souris
+    const auto now = juce::Time::getMillisecondCounter();
+    for (auto it = pendingOffs.begin(); it != pendingOffs.end();)
+    {
+        if (now >= it->first)
+        {
+            pushAudition (false, it->second, 0);
+            if (auditionPitch.load() == it->second) auditionPitch = -1;
+            it = pendingOffs.erase (it);
+        }
+        else ++it;
+    }
+
+    // Le salon n'a pas encore de tempo : on lui donne celui de notre FL
+    if (session->getStatus() == lh::Session::Status::online && session->getSharedBpm() <= 0.0 && bpmNow.load() > 0.0)
+        session->setSharedBpm (bpmNow.load());
+
     // 1) Paramètres touchés dans les fenêtres des plugins -> les autres
     std::map<std::pair<int, int>, float> out;
     {
@@ -591,12 +649,13 @@ void LocalHeartProcessor::startPendingRender()
         specs.push_back (std::move (s));
     }
     dbg ("rendu : " + juce::String ((int) specs.size()) + " plugin(s)");
-    if (specs.empty()) return;
+    const bool useBuiltin = ! getTrack().slots[0].used;
+    if (specs.empty() && ! useBuiltin) return;
 
     auto* snap = audioNotes.load();
     lh::NoteSnapshot notes = snap != nullptr ? *snap : lh::NoteSnapshot();
 
-    renderer.start (req, specs, notes, [this] (const lh::LoopRenderer::Request& r, juce::AudioBuffer<float>& audio,
+    renderer.start (req, specs, notes, useBuiltin, [this] (const lh::LoopRenderer::Request& r, juce::AudioBuffer<float>& audio,
                                                double loopBeats, const juce::String& error)
     {
         dbg (juce::String::fromUTF8 ("rendu terminé : ") + juce::String (audio.getNumSamples()) + juce::String::fromUTF8 (" échantillons ") + error);

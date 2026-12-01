@@ -39,6 +39,15 @@ Bosser à plusieurs sur les mêmes pistes, chacun dans son FL Studio, en direct.
 **MIDI partagés** : importe un .mid (ou glisse-le), toute la room le voit ; glisse-le dans le piano roll pour l'ajouter.
 **Interface** : couleur des voyants, image d'arrière-plan, grain d'usure, rack à gauche/droite, ordre des outils.
 
+## Sound design (les ailes)
+
+Clique sur les **ailes** à droite des outils : une page « rack modulaire » s'ouvre.
+
+- 13 modules : KEYS (tes notes), VCO, NOISE, LFO, ENV (ADSR), VCF (filtre), VCA, MIXER, TAPE (saturation), DELAY, REVERB, SCOPE, OUTPUT.
+- **Câbles** : glisse d'une prise à une autre (sortie orange vers entrée). Glisse depuis une entrée branchée pour reprendre le câble ; clic droit sur une prise pour la débrancher. Plusieurs câbles dans une entrée s'additionnent ; les boucles de feedback sont possibles.
+- **Potards** : glisser vers le haut / bas (Maj = précis), double-clic = valeur de départ. Les modules se déplacent par leur en-tête ; clic droit = dupliquer / supprimer.
+- Le patch **remplace le piano intégré** de la piste (pad ACTIF pour le couper) et il est **partagé avec la room**.
+
 ## Rooms
 
 1. **Toi** : ouvre localHeart, mets ton pseudo, clique **Créer une room**. Un code s'affiche (ex. `K7M-2QX`), avec **Copier**.

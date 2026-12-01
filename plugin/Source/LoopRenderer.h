@@ -5,6 +5,7 @@
 #include "NoteSequencer.h"
 #include "PluginLibrary.h"
 #include "BuiltinSynth.h"
+#include "Modular.h"
 
 namespace lh
 {
@@ -24,7 +25,7 @@ public:
     bool isBusy() const { return busy; }
 
     /** A appeler sur le thread message. 'done' est rappelé sur le thread message. */
-    bool start (const Request&, const std::vector<SlotSpec>&, const NoteSnapshot&, bool builtinInstrument, Done done);
+    bool start (const Request&, const std::vector<SlotSpec>&, const NoteSnapshot&, bool builtinInstrument, const juce::String& patchJson, Done done);
 
 private:
     PluginLibrary& library;

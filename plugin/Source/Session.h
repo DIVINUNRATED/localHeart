@@ -40,6 +40,7 @@ struct Track
     double loopBeats = 16.0;
     std::map<juce::String, Note> notes;
     std::array<Slot, kNumSlots> slots;
+    juce::String patch;            // patch du rack modulaire (JSON), vide = pas de patch
 
     juce::var toVar() const;
     static Track fromVar (const juce::var&);
@@ -61,7 +62,7 @@ struct User
     double cursorBeat = 0.0, cursorPitch = 0.0;
 };
 
-enum class ChangeKind { notes, loopLen, slot, slotState, param, reset };
+enum class ChangeKind { notes, loopLen, slot, slotState, param, patch, reset };
 
 struct Change
 {

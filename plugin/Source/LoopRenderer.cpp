@@ -39,7 +39,7 @@ LoopRenderer::~LoopRenderer()
 }
 
 bool LoopRenderer::start (const Request& req, const std::vector<SlotSpec>& slots,
-                          const NoteSnapshot& notes, bool builtinInstrument, Done done)
+                          const NoteSnapshot& notes, bool builtinInstrument, const juce::String& patchJson, Done done)
 {
     if (busy) return false;
     if (worker.joinable()) worker.join();
@@ -70,10 +70,13 @@ bool LoopRenderer::start (const Request& req, const std::vector<SlotSpec>& slots
     auto aliveFlag = alive;
     auto* self = this;
 
-    worker = std::thread ([self, aliveFlag, instances, req, notes, done, blockSize, builtinInstrument]
+    worker = std::thread ([self, aliveFlag, instances, req, notes, done, blockSize, builtinInstrument, patchJson]
     {
         BuiltinSynth keys;
         keys.prepare (req.sampleRate);
+        mod::Engine modular;
+        modular.prepare (req.sampleRate);
+        if (patchJson.isNotEmpty()) modular.setPatch (mod::Patch::fromJson (patchJson));
         OfflinePlayHead head;
         head.bpm = req.bpm;
 
@@ -106,8 +109,13 @@ bool LoopRenderer::start (const Request& req, const std::vector<SlotSpec>& slots
             work.clear();
             if (builtinInstrument)
             {
-                juce::AudioBuffer<float> v2 (work.getArrayOfWritePointers(), 2, n);
-                keys.render (v2, midi, n);
+                if (modular.isActive())
+                    modular.render (work.getWritePointer (0), work.getWritePointer (1), n, midi);
+                else
+                {
+                    juce::AudioBuffer<float> v2 (work.getArrayOfWritePointers(), 2, n);
+                    keys.render (v2, midi, n);
+                }
                 midi.clear();
             }
             for (size_t i = 0; i < instances->size(); ++i)

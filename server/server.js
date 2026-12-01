@@ -119,6 +119,10 @@ function applyOp(room, op, fromId) {
     case 'note_del':
       delete tr.notes[op.id];
       break;
+    case 'patch_set':
+      if (typeof op.patch !== 'string' || op.patch.length > 400000) return null;
+      tr.patch = op.patch;
+      break;
     case 'loop_len':
       tr.loopBeats = Math.max(1, Math.min(128, Number(op.beats) || 16));
       break;

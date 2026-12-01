@@ -117,7 +117,7 @@ namespace
 //==============================================================================
 LocalHeartEditor::LocalHeartEditor (LocalHeartProcessor& p)
     : AudioProcessorEditor (p), proc (p), pianoRoll (p), ruler (p, pianoRoll),
-      tracksPanel (p), midiPanel (p, pianoRoll)
+      tracksPanel (p), midiPanel (p, pianoRoll), soundPage (p)
 {
     setLookAndFeel (&laf);
     auto& s = proc.getSession();
@@ -354,6 +354,17 @@ LocalHeartEditor::LocalHeartEditor (LocalHeartProcessor& p)
     addAndMakeVisible (viewport);
     addAndMakeVisible (ruler);
 
+    // Ailes : ouvrent la page Sound Design
+    wingsBtn.onClick = [this]
+    {
+        soundPage.setVisible (true);
+        soundPage.toFront (true);
+        soundPage.open();
+    };
+    addAndMakeVisible (wingsBtn);
+    soundPage.onClose = [this] { soundPage.setVisible (false); pianoRoll.grabKeyboardFocus(); };
+    addChildComponent (soundPage);
+
     proc.addChangeListener (this);
     proc.getSession().addChangeListener (this);
     proc.getLibrary().addChangeListener (this);
@@ -424,6 +435,7 @@ void LocalHeartEditor::applyUiSettings()
         background = backgroundPath.isNotEmpty() ? juce::ImageFileFormat::loadFrom (juce::File (backgroundPath)) : juce::Image();
     }
     textureCrackle = -1.0f;   // texture régénérée au prochain dessin
+    chromeDirty = true;
     if (! toolbar.isEditMode()) toolbar.setItems (toolItems, ui->toolOrder());
     resized();
     repaint();
@@ -444,12 +456,20 @@ void LocalHeartEditor::paint (juce::Graphics& g)
         g.setOpacity (1.0f);
     }
 
-    // Modules
-    module (g, headerArea.reduced (8, 8).toFloat(), 12.0f);
-    module (g, rackArea.reduced (8, 0).withTrimmedBottom (8).toFloat(), 12.0f);
-    auto screen = trackBarArea.getUnion (viewport.getBounds()).getUnion (ruler.getBounds());
-    module (g, screen.expanded (8, 0).withTrimmedBottom (-8).toFloat(), 12.0f);
-    recess (g, ruler.getBounds().getUnion (viewport.getBounds()).expanded (3).toFloat(), 6.0f, juce::Colour (0xff0b0c0e));
+    // Modules (dessinés une fois dans une image : les ombres coûtent cher)
+    if (chromeDirty || chrome.getWidth() != getWidth() || chrome.getHeight() != getHeight())
+    {
+        chromeDirty = false;
+        chrome = juce::Image (juce::Image::ARGB, juce::jmax (1, getWidth()), juce::jmax (1, getHeight()), true);
+        juce::Graphics cg (chrome);
+        module (cg, headerArea.reduced (8, 8).toFloat(), 12.0f);
+        module (cg, rackArea.reduced (8, 0).withTrimmedBottom (8).toFloat(), 12.0f);
+        auto screen = trackBarArea.getUnion (viewport.getBounds()).getUnion (ruler.getBounds());
+        module (cg, screen.expanded (8, 0).withTrimmedBottom (-8).toFloat(), 12.0f);
+        recess (cg, ruler.getBounds().getUnion (viewport.getBounds()).expanded (3).toFloat(), 6.0f, juce::Colour (0xff0b0c0e));
+        paintBrand (cg, brandArea);
+    }
+    g.drawImageAt (chrome, 0, 0);
 
     // Usure optionnelle
     if (ui->crackle() > 0.02f)
@@ -463,7 +483,6 @@ void LocalHeartEditor::paint (juce::Graphics& g)
         g.drawImageAt (texture, 0, 0);
     }
 
-    paintBrand (g, brandArea);
     paintUsers (g, usersArea);
 
     // Voyant de connexion
@@ -686,14 +705,20 @@ void LocalHeartEditor::resized()
         barLabels.removeFromLeft (10);
         barFields.removeFromLeft (10);
     };
-    col (170, &trackLbl, &trackEdit);
-    col (120, &loopLbl, &loopBox);
-    col (80, &gridLbl, &gridBox);
+    const bool narrow = trackBarArea.getWidth() < 1000;
+    col (narrow ? 130 : 170, &trackLbl, &trackEdit);
+    col (narrow ? 108 : 120, &loopLbl, &loopBox);
+    col (narrow ? 70 : 80, &gridLbl, &gridBox);
     barFields.removeFromLeft (6);
     const int tbW = 12 * 40 + 40;
-    toolbar.setBounds (barFields.removeFromLeft (juce::jmin (tbW, barFields.getWidth() - 120)));
+    juce::ignoreUnused (tbW);
+    toolbar.setBounds (barFields.removeFromLeft (juce::jmin (toolbar.requiredWidth(), barFields.getWidth() - 100)));
+    barFields.removeFromLeft (10);
+    wingsBtn.setBounds (barFields.removeFromLeft (96).expanded (0, 6));
     barFields.removeFromLeft (12);
     trackStatusLbl.setBounds (barFields);
+    soundPage.setBounds (getLocalBounds());
+    chromeDirty = true;
 
     // --- Règle + piano roll ---------------------------------------------------
     auto ruleRow = r.removeFromTop (26);
@@ -799,16 +824,15 @@ void LocalHeartEditor::refresh()
 void LocalHeartEditor::changeListenerCallback (juce::ChangeBroadcaster* b)
 {
     if (b == &(*ui)) { applyUiSettings(); return; }
-    refresh();
+    needsRefresh = true;   // regroupé : au plus 30 fois par seconde (timer)
 }
 
 void LocalHeartEditor::timerCallback()
 {
-    if (proc.isPlaying() || ! proc.getSession().getUsers().empty() || proc.getAuditionPitch() >= 0)
-    {
-        pianoRoll.repaint();
-        ruler.repaint();
-    }
+    if (soundPage.isVisible()) return;   // la page sound design a son propre rafraîchissement
+    if (needsRefresh) { needsRefresh = false; refresh(); }
+    pianoRoll.animate();                 // seulement les zones qui bougent
+    if (proc.isPlaying()) ruler.repaint();
     if (++ticks % 15 == 0) refresh();
 }
 

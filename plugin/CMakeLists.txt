@@ -48,6 +48,7 @@ juce_add_binary_data(lh_assets
         Resources/Barlow-600.ttf
         Resources/BarlowCond-600.ttf
         Resources/VT323.ttf
+        Resources/wings.png
         Resources/logo-hand.png)
 set_target_properties(lh_assets PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
@@ -56,6 +57,8 @@ target_sources(localHeart PRIVATE
     Source/PluginEditor.cpp
     Source/PianoRoll.cpp
     Source/EditorParts.cpp
+    Source/Modular.cpp
+    Source/SoundDesign.cpp
     Source/Session.cpp
     Source/PluginLibrary.cpp
     Source/LoopRenderer.cpp)

@@ -1,5 +1,6 @@
 #include "PianoRoll.h"
 #include "MidiImport.h"
+#include <map>
 
 using namespace theme;
 
@@ -72,6 +73,44 @@ void SharedPianoRoll::zoomRows (int delta, double anchorY)
         vp->setViewPosition (vp->getViewPositionX(), juce::roundToInt ((127.0 - pitchF) * rowH - screenOffset));
     repaint();
     if (onViewChanged) onViewChanged();
+}
+
+void SharedPianoRoll::animate()
+{
+    // Tête de lecture : deux fines bandes (ancienne et nouvelle position)
+    const int x = proc.isPlaying() ? (int) beatToX (proc.getDisplayBeat()) : -1000;
+    if (x != lastPlayX)
+    {
+        auto* vp = viewport();
+        const int y0 = vp != nullptr ? vp->getViewPositionY() : 0;
+        const int h = vp != nullptr ? vp->getViewHeight() : getHeight();
+        if (lastPlayX > -1000) repaint (lastPlayX - 2, y0, 6, h);
+        if (x > -1000) repaint (x - 2, y0, 6, h);
+        lastPlayX = x;
+    }
+
+    // Souris des autres
+    auto& s = proc.getSession();
+    std::map<juce::String, juce::Rectangle<int>> now;
+    for (auto& [id, u] : s.getUsers())
+    {
+        if (id == s.getMyId() || ! u.hasCursor || u.track != proc.getTrackId()) continue;
+        const int cx = (int) beatToX (u.cursorBeat), cy = (int) ((127.0 - u.cursorPitch) * rowH);
+        now[id] = { cx - 4, cy - 4, 170, 44 };
+    }
+    for (auto& [id, r] : lastCursorRects)
+        if (now.find (id) == now.end() || now[id] != r) repaint (r);
+    for (auto& [id, r] : now)
+        if (lastCursorRects.find (id) == lastCursorRects.end() || lastCursorRects[id] != r) repaint (r);
+    lastCursorRects = now;
+
+    // Touche du clavier allumée
+    const int lit = proc.getAuditionPitch();
+    if (lit != lastKeyLit)
+    {
+        repaint (viewX(), 0, keysW, getHeight());
+        lastKeyLit = lit;
+    }
 }
 
 void SharedPianoRoll::fit()
@@ -263,6 +302,7 @@ void SharedPianoRoll::importMidiFiles (const juce::StringArray& files, double at
 void SharedPianoRoll::paintKeyboard (juce::Graphics& g, juce::Rectangle<int> clip)
 {
     const int x0 = viewX();
+    if (clip.getRight() < x0 || clip.getX() > x0 + keysW) return;   // rien à redessiner
     const int active = proc.getAuditionPitch();
     const int hoverPitch = hover.x >= 0 && inKeyboard (hover.x) ? yToPitch (hover.y) : -1;
 
@@ -508,7 +548,16 @@ void SharedPianoRoll::mouseMove (const juce::MouseEvent& e)
     else if (tool == Tool::stretch)      setMouseCursor (juce::MouseCursor::LeftRightResizeCursor);
     else setMouseCursor (edge ? juce::MouseCursor::LeftRightResizeCursor
                               : n != nullptr ? juce::MouseCursor::DraggingHandCursor : juce::MouseCursor::NormalCursor);
-    repaint();
+
+    // On ne redessine que ce qui change sous la souris (aperçu d'outil, touche survolée)
+    if (tool == Tool::cut || tool == Tool::chop)
+        repaint (juce::Rectangle<int> (0, e.y - rowH * 2, getWidth(), rowH * 4));
+    const int keyPitch = inKeyboard (e.x) ? yToPitch (e.y) : -1;
+    if (keyPitch != lastHoverKey)
+    {
+        repaint (viewX(), 0, keysW, getHeight());
+        lastHoverKey = keyPitch;
+    }
 }
 
 void SharedPianoRoll::mouseExit (const juce::MouseEvent&)

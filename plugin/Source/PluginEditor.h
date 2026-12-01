@@ -5,6 +5,7 @@
 #include "Theme.h"
 #include "PianoRoll.h"
 #include "EditorParts.h"
+#include "SoundDesign.h"
 
 class LocalHeartEditor : public juce::AudioProcessorEditor,
                          public juce::DragAndDropContainer,
@@ -68,6 +69,12 @@ private:
     RulerBar ruler;
     TracksPanel tracksPanel;
     MidiPanel midiPanel;
+    WingsButton wingsBtn;
+    SoundDesignPage soundPage;
+
+    // Optimisation : décor (modules + ombres) dessiné une seule fois dans une image
+    juce::Image chrome;
+    bool chromeDirty = true, needsRefresh = false;
 
     int ticks = 0;
     juce::Rectangle<int> roomCodeArea, brandArea, usersArea, headerArea, trackBarArea, rackArea, scanBarArea, sideArea;

@@ -10,6 +10,7 @@
 #include <thread>
 #include "../Source/PluginProcessor.h"
 #include "../Source/MidiImport.h"
+#include "../Source/PluginEditor.h"
 
 #if JUCE_MAC
  #include <CoreFoundation/CoreFoundation.h>
@@ -115,6 +116,11 @@ int main (int argc, char** argv)
         proc->setStateInformation (s.toRawUTF8(), (int) s.getNumBytesAsUTF8());
     }
 
+    // Option : activer le patch modulaire de départ  (--default-patch)
+    if (args.contains ("--default-patch"))
+        if (auto* lhp = dynamic_cast<LocalHeartProcessor*> (proc.get()))
+            lhp->setPatch (lh::mod::Patch::makeDefault());
+
     std::atomic<bool> run { true };
     std::atomic<double> maxRms { 0.0 }, sumRms { 0.0 };
     std::atomic<int> blocks { 0 }, loudBlocks { 0 };
@@ -190,6 +196,9 @@ int main (int argc, char** argv)
     if (snapPath.isNotEmpty())
     {
         std::unique_ptr<juce::AudioProcessorEditor> ed (proc->createEditorIfNeeded());
+        if (args.contains ("--sound-page"))
+            for (auto* c : ed->getChildren())
+                if (auto* page = dynamic_cast<SoundDesignPage*> (c)) { page->setVisible (true); page->open(); }
         for (int i = 0; i < 20; ++i) pumpMessages();
         auto img = ed->createComponentSnapshot (ed->getLocalBounds(), true, 1.0f);
         juce::File f (snapPath);

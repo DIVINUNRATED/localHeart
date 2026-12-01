@@ -53,6 +53,7 @@ juce::var Track::toVar() const
         slotArr.add (juce::var (so));
     }
     o->setProperty ("slots", slotArr);
+    if (patch.isNotEmpty()) o->setProperty ("patch", patch);
     return juce::var (o);
 }
 
@@ -60,6 +61,7 @@ Track Track::fromVar (const juce::var& v)
 {
     Track t;
     t.id = v.getProperty ("id", "").toString();
+    t.patch = v.getProperty ("patch", "").toString();
     t.loopBeats = (double) v.getProperty ("loopBeats", 16.0);
 
     if (auto* no = v.getProperty ("notes", juce::var()).getDynamicObject())
@@ -236,6 +238,7 @@ juce::String Session::keyFor (const juce::var& op)
     if (type == "note_set") return "n|" + track + "|" + op.getProperty ("note", juce::var()).getProperty ("id", "").toString();
     if (type == "note_del") return "n|" + track + "|" + op.getProperty ("id", "").toString();
     if (type == "loop_len") return "l|" + track;
+    if (type == "patch_set") return "x|" + track;
     if (type == "slot_set" || type == "slot_state") return "s|" + track + "|" + op.getProperty ("idx", 0).toString();
     if (type == "bpm") return "bpm";
     if (type == "midi_add") return "m|" + op.getProperty ("midi", juce::var()).getProperty ("id", "").toString();
@@ -283,6 +286,12 @@ void Session::publishTrack (const Track& t)
         o->setProperty ("idx", i);
         o->setProperty ("plugin", s.plugin);
         o->setProperty ("state", s.state);
+        submit (juce::var (o));
+    }
+    if (t.patch.isNotEmpty())
+    {
+        auto* o = mk ("patch_set");
+        o->setProperty ("patch", t.patch);
         submit (juce::var (o));
     }
     for (auto& [id, n] : t.notes)
@@ -390,6 +399,11 @@ void Session::applyOp (const juce::var& op, bool local)
     {
         t.notes.erase (op.getProperty ("id", "").toString());
         c.kind = ChangeKind::notes;
+    }
+    else if (type == "patch_set")
+    {
+        t.patch = op.getProperty ("patch", "").toString();
+        c.kind = ChangeKind::patch;
     }
     else if (type == "loop_len")
     {

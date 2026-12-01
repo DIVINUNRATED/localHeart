@@ -6,6 +6,7 @@
 #include "NoteSequencer.h"
 #include "LoopRenderer.h"
 #include "BuiltinSynth.h"
+#include "Modular.h"
 
 class LocalHeartProcessor : public juce::AudioProcessor,
                             public lh::TrackListener,
@@ -71,6 +72,12 @@ public:
 
     /** Ajoute des notes (ex. un MIDI de la bibliothèque) à partir de 'offsetBeats'. */
     void insertNotes (const std::vector<lh::Note>&, double offsetBeats, double sourceBeats);
+
+    /** Rack modulaire (sound design) de la piste. Remplace le piano intégré quand il est actif. */
+    lh::mod::Patch getPatch();
+    void setPatch (const lh::mod::Patch&);
+    lh::mod::Engine& getModular()            { return modular; }
+    bool hasPatch()                          { return getTrack().patch.isNotEmpty(); }
 
     /** Fait entendre une note tout de suite (quand on la pose ou qu'on clique sur le clavier). */
     void auditionNote (int pitch, int velocity = 100);
@@ -158,6 +165,15 @@ private:
     std::vector<std::pair<juce::uint32, int>> pendingOffs;
     std::atomic<int> auditionPitch { -1 };
     void pushAudition (bool on, int pitch, int vel);
+
+    // Rack modulaire
+    lh::mod::Engine modular;
+    juce::String patchToSend;
+    juce::uint32 lastPatchSend = 0;
+    void applyPatchToEngine();
+    void flushPatch();
+    bool modularPrepared = false;
+    std::atomic<bool> needPatchRebuild { false };
 
     // Thread audio
     lh::BuiltinSynth builtin;

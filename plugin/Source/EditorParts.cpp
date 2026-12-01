@@ -172,6 +172,13 @@ int ToolbarStrip::widthOf (const juce::String& id) const
     return 36;
 }
 
+int ToolbarStrip::requiredWidth() const
+{
+    int w = 0;
+    for (auto& id : order) w += widthOf (id) + 4;
+    return juce::jmax (0, w - 4);
+}
+
 void ToolbarStrip::resized()
 {
     int x = 0;

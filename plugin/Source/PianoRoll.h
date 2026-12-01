@@ -39,6 +39,8 @@ public:
     void zoomBy (double factor, double anchorX);
     void zoomRows (int delta, double anchorY);
     void fit();
+    /** Appelé 30 fois/s : redessine seulement la tête de lecture, les souris des autres et le clavier. */
+    void animate();
 
     // Actions
     void selectAll();
@@ -104,6 +106,8 @@ private:
     juce::Point<int> panStartView, panStartMouse;
     juce::Point<int> hover { -1, -1 };
     int lastAuditionPitch = -1;
+    int lastPlayX = -1000, lastKeyLit = -2, lastHoverKey = -1;
+    std::map<juce::String, juce::Rectangle<int>> lastCursorRects;
 };
 
 //==============================================================================

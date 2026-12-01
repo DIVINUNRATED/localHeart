@@ -39,6 +39,7 @@ class ToolbarStrip : public juce::Component
 public:
     void setItems (std::map<juce::String, juce::Component*> items, const juce::StringArray& order);
     void setEditMode (bool);
+    int requiredWidth() const;
     bool isEditMode() const { return editMode; }
     std::function<void (const juce::StringArray&)> onOrderChanged;
 

@@ -90,6 +90,12 @@ void LocalHeartProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
     work.setSize (32, juce::jmax (samplesPerBlock, 4096));
     sequencer.reset();
     builtin.prepare (sampleRate);
+    if (srChanged || ! modularPrepared)
+    {
+        modular.prepare (sampleRate);
+        modularPrepared = true;
+        needPatchRebuild = true;   // les tampons dépendent de la fréquence : reconstruit sur le thread message
+    }
 
     const juce::ScopedLock sl (chainLock);
     for (auto& s : live)
@@ -177,8 +183,13 @@ void LocalHeartProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::
     if (! slot0Used.load())
     {
         // Pas d'instrument choisi : le piano intégré joue les notes
-        juce::AudioBuffer<float> view (work.getArrayOfWritePointers(), 2, n);
-        builtin.render (view, genMidi, n);
+        if (modular.isActive())
+            modular.render (work.getWritePointer (0), work.getWritePointer (1), n, genMidi);
+        else
+        {
+            juce::AudioBuffer<float> view (work.getArrayOfWritePointers(), 2, n);
+            builtin.render (view, genMidi, n);
+        }
         first = false;
     }
     for (auto& s : live)
@@ -377,8 +388,51 @@ void LocalHeartProcessor::rebuildSlot (int i)
     installInstance (i, std::move (inst));
 }
 
+void LocalHeartProcessor::applyPatchToEngine()
+{
+    auto& t = getTrack();
+    if (t.patch.isEmpty())
+    {
+        lh::mod::Patch off;
+        off.active = false;
+        modular.setPatch (off);
+    }
+    else
+        modular.setPatch (lh::mod::Patch::fromJson (t.patch));
+}
+
+lh::mod::Patch LocalHeartProcessor::getPatch()
+{
+    auto& t = getTrack();
+    if (patchToSend.isNotEmpty()) return lh::mod::Patch::fromJson (patchToSend);
+    return t.patch.isNotEmpty() ? lh::mod::Patch::fromJson (t.patch) : lh::mod::Patch::makeDefault();
+}
+
+void LocalHeartProcessor::setPatch (const lh::mod::Patch& p)
+{
+    modular.setPatch (p);                 // on entend le changement tout de suite
+    const auto json = p.toJson();
+    const bool structural = getTrack().patch.isEmpty()
+                         || lh::mod::Patch::fromJson (getTrack().patch).structureKey() != p.structureKey();
+    patchToSend = json;
+    if (structural) flushPatch();         // câble / module : envoyé tout de suite ; boutons : regroupés
+}
+
+void LocalHeartProcessor::flushPatch()
+{
+    if (patchToSend.isEmpty()) return;
+    auto* o = new juce::DynamicObject();
+    o->setProperty ("type", "patch_set");
+    o->setProperty ("track", trackId);
+    o->setProperty ("patch", patchToSend);
+    patchToSend.clear();
+    lastPatchSend = juce::Time::getMillisecondCounter();
+    session->submit (juce::var (o));
+}
+
 void LocalHeartProcessor::rebuildAll()
 {
+    applyPatchToEngine();
     for (int i = 0; i < lh::kNumSlots; ++i)
         rebuildSlot (i);
     rebuildNotes();
@@ -471,6 +525,11 @@ void LocalHeartProcessor::trackChanged (const lh::Change& c)
         case lh::ChangeKind::param:
             if (! c.local)
                 applyRemoteParam (c.idx, c.param, c.value);
+            break;
+
+        case lh::ChangeKind::patch:
+            if (! c.local)
+                applyPatchToEngine();
             break;
 
         case lh::ChangeKind::reset:
@@ -685,6 +744,17 @@ void LocalHeartProcessor::timerCallback()
         else ++it;
     }
 
+    // Patch modulaire : envoi regroupé des mouvements de boutons
+    if (patchToSend.isNotEmpty() && now - lastPatchSend > 80)
+        flushPatch();
+    if (needPatchRebuild.exchange (false))
+    {
+        lh::mod::Patch empty;
+        empty.modules.clear();
+        modular.setPatch (empty);         // force la reconstruction (nouvelle fréquence)
+        applyPatchToEngine();
+    }
+
     // Le salon n'a pas encore de tempo : on lui donne celui de notre FL
     if (session->getStatus() == lh::Session::Status::online && session->getSharedBpm() <= 0.0 && bpmNow.load() > 0.0)
         session->setSharedBpm (bpmNow.load());
@@ -753,7 +823,7 @@ void LocalHeartProcessor::startPendingRender()
     auto* snap = audioNotes.load();
     lh::NoteSnapshot notes = snap != nullptr ? *snap : lh::NoteSnapshot();
 
-    renderer.start (req, specs, notes, useBuiltin, [this] (const lh::LoopRenderer::Request& r, juce::AudioBuffer<float>& audio,
+    renderer.start (req, specs, notes, useBuiltin, getTrack().patch, [this] (const lh::LoopRenderer::Request& r, juce::AudioBuffer<float>& audio,
                                                double loopBeats, const juce::String& error)
     {
         dbg (juce::String::fromUTF8 ("rendu terminé : ") + juce::String (audio.getNumSamples()) + juce::String::fromUTF8 (" échantillons ") + error);

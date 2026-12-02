@@ -7,6 +7,15 @@
 
 namespace lh
 {
+// Contrôle « Release » d'une note (vélocité de relâchement) -> durée du relâchement des sons intégrés.
+// 50 % = normal, 100 % = 8x plus long, 0 % = 8x plus court.
+// 0 et 1 pile = note-off sans information (clavier, arrêt de lecture) : relâchement normal.
+inline float releaseScale (float offVelocity)
+{
+    if (offVelocity <= 0.0f || offVelocity >= 1.0f) return 1.0f;
+    return std::exp2 ((offVelocity - 64.0f / 127.0f) * 6.0f);
+}
+
 struct SeqNote { int pitch; double start, len; int vel; float pan = 0.0f, rel = 0.5f, fine = 0.0f; };
 
 // Copie figée des notes d'une piste, lue par le thread audio.
@@ -107,7 +116,7 @@ public:
             else if (c > 0)
             {
                 --c;
-                out.addEvent (juce::MidiMessage::noteOff (1, e.pitch, (juce::uint8) juce::jlimit (1, 127, (int) std::lround (e.rel * 127.0f))), smp);
+                out.addEvent (juce::MidiMessage::noteOff (1, e.pitch, (juce::uint8) juce::jlimit (1, 126, (int) std::lround (e.rel * 127.0f))), smp);
             }
         }
 

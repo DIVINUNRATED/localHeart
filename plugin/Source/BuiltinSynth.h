@@ -1,6 +1,7 @@
 #pragma once
 #include <juce_audio_basics/juce_audio_basics.h>
 #include <cmath>
+#include "NoteSequencer.h"
 
 namespace lh
 {
@@ -59,6 +60,7 @@ private:
             delta = juce::MathConstants<double>::twoPi * freq / getSampleRate();
             phase = 0.0;
             t = 0.0;
+            released = false;
             level = 0.18f * (0.35f + 0.65f * velocity);
             env.setSampleRate (getSampleRate());
             env.setParameters (params);
@@ -67,9 +69,11 @@ private:
 
         void stopNote (float releaseVel, bool allowTailOff) override
         {
-            // release : relâchement plus court quand la vélocité de relâchement est forte
+            // Contrôle « Release » de la note : plus haut = la note traîne plus longtemps
+            if (allowTailOff && released) return;      // déjà en train de s'éteindre
+            released = true;
             auto rp = params;
-            rp.release = params.release * (1.6f - juce::jlimit (0.0f, 1.0f, releaseVel) * 1.4f);
+            rp.release = params.release * releaseScale (releaseVel);
             env.setParameters (rp);
             if (allowTailOff) env.noteOff();
             else { env.reset(); clearCurrentNote(); }
@@ -104,6 +108,7 @@ private:
         double phase = 0.0, delta = 0.0, t = 0.0;
         float level = 0.0f, gainL = 1.0f, gainR = 1.0f;
         const float& panRef;
+        bool released = false;
     };
 
     // Synthé qui retient le dernier pan (CC 10) pour les nouvelles notes

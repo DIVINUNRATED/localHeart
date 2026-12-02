@@ -91,6 +91,7 @@ private:
     RollViewport viewport;
     RulerBar ruler;
     EventLane lane;
+    int laneHeight = 0;      // hauteur choisie à la souris (0 = automatique)
     juce::String notesSignature;   // pour ne redessiner le piano roll que si les notes ont changé
     juce::String computeNotesSignature();
     TracksPanel tracksPanel;

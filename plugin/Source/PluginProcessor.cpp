@@ -160,8 +160,13 @@ void LocalHeartProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::
             for (int i = start; i < start + size; ++i)
             {
                 auto& e = audBuf[(size_t) i];
+                if (e.on)
+                {
+                    genMidi.addEvent (juce::MidiMessage::controllerEvent (1, 10, juce::jlimit (0, 127, juce::roundToInt (64.0f + e.pan * 63.0f))), 0);
+                    genMidi.addEvent (juce::MidiMessage::pitchWheel (1, juce::jlimit (0, 16383, juce::roundToInt (8192.0f + e.fine / 200.0f * 8191.0f))), 0);
+                }
                 genMidi.addEvent (e.on ? juce::MidiMessage::noteOn (1, e.pitch, (juce::uint8) e.vel)
-                                       : juce::MidiMessage::noteOff (1, e.pitch), 0);
+                                       : juce::MidiMessage::noteOff (1, e.pitch, (juce::uint8) e.vel), 0);
             }
         };
         take (scope.startIndex1, scope.blockSize1);
@@ -815,18 +820,20 @@ void LocalHeartProcessor::applyRemoteParam (int slot, int paramIndex, float valu
     applyingRemote = false;
 }
 
-void LocalHeartProcessor::pushAudition (bool on, int pitch, int vel)
+void LocalHeartProcessor::pushAudition (const AudEv& ev)
 {
     const auto scope = audFifo.write (1);
-    if (scope.blockSize1 > 0) audBuf[(size_t) scope.startIndex1] = { on, pitch, vel };
-    else if (scope.blockSize2 > 0) audBuf[(size_t) scope.startIndex2] = { on, pitch, vel };
+    if (scope.blockSize1 > 0) audBuf[(size_t) scope.startIndex1] = ev;
+    else if (scope.blockSize2 > 0) audBuf[(size_t) scope.startIndex2] = ev;
 }
 
-void LocalHeartProcessor::auditionNote (int pitch, int velocity)
+void LocalHeartProcessor::auditionNote (int pitch, int velocity, float pan, float fine, float rel)
 {
     pitch = juce::jlimit (0, 127, pitch);
-    pushAudition (true, pitch, velocity);
-    pendingOffs.push_back ({ juce::Time::getMillisecondCounter() + 280, pitch });
+    const int sounding = juce::jlimit (0, 127, pitch + (int) std::round (getTrack().chPitch));   // même note qu'à la lecture
+    pushAudition ({ true, sounding, velocity, pan, fine });
+    pendingOffs.push_back ({ juce::Time::getMillisecondCounter() + 280, pitch, sounding,
+                             juce::jlimit (1, 126, juce::roundToInt (rel * 127.0f)) });
     auditionPitch = pitch;
     sendChangeMessage();
 }
@@ -837,10 +844,10 @@ void LocalHeartProcessor::timerCallback()
     const auto now = juce::Time::getMillisecondCounter();
     for (auto it = pendingOffs.begin(); it != pendingOffs.end();)
     {
-        if (now >= it->first)
+        if (now >= it->at)
         {
-            pushAudition (false, it->second, 0);
-            if (auditionPitch.load() == it->second) auditionPitch = -1;
+            pushAudition ({ false, it->pitch, it->vel });
+            if (auditionPitch.load() == it->key) auditionPitch = -1;
             it = pendingOffs.erase (it);
         }
         else ++it;

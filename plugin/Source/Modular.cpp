@@ -1,4 +1,5 @@
 #include "Modular.h"
+#include "NoteSequencer.h"
 #include <cmath>
 #include <map>
 
@@ -385,6 +386,11 @@ struct Engine::Graph
     // clavier (mono, dernière note jouée)
     std::array<int, 16> held {}; int nHeld = 0;
     float pitch = 0.0f, vel = 0.0f, bend = 0.0f; bool gate = false;
+    // Contrôles par note (piste Control) : vélocité, pan, release
+    bool velPatched = false;              // la prise VEL est câblée : le patch gère lui-même la vélocité
+    float velTarget = 1.0f, velGain = 1.0f;
+    float panTarget = 0.0f, pan = 0.0f;
+    float relScale = 1.0f;                // multiplie le temps de relâchement des enveloppes
 
     float in (const Node& n, int i) const
     {
@@ -459,12 +465,14 @@ void Engine::setPatch (const Patch& p)
         auto& dst = *ng->nodes[(size_t) t->second];
         auto& n = dst.nsrc[(size_t) c.toPort];
         if (n < Graph::maxSrc) dst.src[(size_t) c.toPort][(size_t) n++] = f->second * Graph::maxOut + c.fromPort;
+        if (ng->nodes[(size_t) f->second]->type == Type::keys && c.fromPort == 2) ng->velPatched = true;
     }
     ng->cur.assign (ng->nodes.size() * Graph::maxOut + 1, 0.0f);
     ng->next = ng->cur;
 
     // On garde l'état du clavier
-    if (g != nullptr) { ng->held = g->held; ng->nHeld = g->nHeld; ng->pitch = g->pitch; ng->gate = g->gate; ng->vel = g->vel; }
+    if (g != nullptr) { ng->held = g->held; ng->nHeld = g->nHeld; ng->pitch = g->pitch; ng->gate = g->gate; ng->vel = g->vel; ng->bend = g->bend;
+                        ng->velTarget = g->velTarget; ng->velGain = g->velGain; ng->panTarget = g->panTarget; ng->pan = g->pan; ng->relScale = g->relScale; }
 
     current.store (ng.get());
     keep.push_back (std::move (ng));
@@ -520,6 +528,7 @@ void Engine::render (float* L, float* R, int numSamples, const juce::MidiBuffer&
 
     const float sr = (float) sampleRate;
     const float invSr = 1.0f / sr;
+    const float ctlSmooth = 1.0f - std::exp (-invSr / 0.003f);   // 3 ms : pas de clic
 
     for (auto& n : g->nodes)
         for (size_t k = 0; k < 16; ++k)
@@ -538,6 +547,7 @@ void Engine::render (float* L, float* R, int numSamples, const juce::MidiBuffer&
             {
                 if (g->nHeld < 16) g->held[(size_t) g->nHeld++] = m.getNoteNumber();
                 g->vel = m.getFloatVelocity();
+                g->velTarget = m.getVelocity() / 100.0f;      // 100 = niveau normal du patch
                 g->gate = true;
             }
             else if (m.isNoteOff())
@@ -550,7 +560,10 @@ void Engine::render (float* L, float* R, int numSamples, const juce::MidiBuffer&
                         break;
                     }
                 g->gate = g->nHeld > 0;
+                if (! g->gate) g->relScale = releaseScale (m.getFloatVelocity());
             }
+            else if (m.isController() && m.getControllerNumber() == 10)
+                g->panTarget = juce::jlimit (-1.0f, 1.0f, (m.getControllerValue() - 64) / 63.0f);
             else if (m.isPitchWheel())
                 g->bend = (m.getPitchWheelValue() - 8192) / 8192.0f * 2.0f / 12.0f;
             else if (m.isAllNotesOff() || m.isAllSoundOff())
@@ -561,6 +574,10 @@ void Engine::render (float* L, float* R, int numSamples, const juce::MidiBuffer&
             ++midiIt;
         }
         if (g->nHeld > 0) g->pitch = (g->held[(size_t) g->nHeld - 1] - 60) / 12.0f + g->bend;
+
+        g->velGain += (g->velTarget - g->velGain) * ctlSmooth;
+        g->pan += (g->panTarget - g->pan) * ctlSmooth;
+        const float envGain = g->velPatched ? 1.0f : g->velGain;
 
         float outL = 0.0f, outR = 0.0f;
 
@@ -638,10 +655,10 @@ void Engine::render (float* L, float* R, int numSamples, const juce::MidiBuffer&
                         case 1: n.envLevel += invSr / juce::jmax (0.0005f, p[0]); if (n.envLevel >= 1.0f) { n.envLevel = 1.0f; n.envStage = 2; } break;
                         case 2: n.envLevel += (p[2] - n.envLevel) * (1.0f - std::exp (-invSr / (p[1] * 0.3f))); if (std::abs (n.envLevel - p[2]) < 1.0e-4f) n.envStage = 3; break;
                         case 3: n.envLevel = p[2]; break;
-                        case 4: n.envLevel *= std::exp (-invSr / (p[3] * 0.3f)); if (n.envLevel < 1.0e-5f) { n.envLevel = 0.0f; n.envStage = 0; } break;
+                        case 4: n.envLevel *= std::exp (-invSr / (p[3] * 0.3f * g->relScale)); if (n.envLevel < 1.0e-5f) { n.envLevel = 0.0f; n.envStage = 0; } break;
                         default: break;
                     }
-                    o[0] = n.envLevel;
+                    o[0] = n.envLevel * envGain;
                     o[1] = 1.0f - n.envLevel;
                     break;
                 }
@@ -899,7 +916,7 @@ void Engine::render (float* L, float* R, int numSamples, const juce::MidiBuffer&
                     {
                         case 1: n.envLevel += invSr / juce::jmax (0.0005f, p[4]); if (n.envLevel >= 1.0f) { n.envLevel = 1.0f; n.envStage = 2; } break;
                         case 2: n.envLevel += (p[6] - n.envLevel) * (1.0f - std::exp (-invSr / (p[5] * 0.3f))); break;
-                        case 4: n.envLevel *= std::exp (-invSr / (p[7] * 0.3f)); if (n.envLevel < 1.0e-5f) { n.envLevel = 0.0f; n.envStage = 0; } break;
+                        case 4: n.envLevel *= std::exp (-invSr / (p[7] * 0.3f * g->relScale)); if (n.envLevel < 1.0e-5f) { n.envLevel = 0.0f; n.envStage = 0; } break;
                         default: break;
                     }
                     const float fc = juce::jlimit (30.0f, sr * 0.45f, p[2] * std::exp2 (n.envLevel * 3.0f));
@@ -911,7 +928,7 @@ void Engine::render (float* L, float* R, int numSamples, const juce::MidiBuffer&
                     const float v2 = n.z2 + gg * v1;
                     n.z1 = 2.0f * v1 - n.z1;
                     n.z2 = 2.0f * v2 - n.z2;
-                    o[0] = v2 * n.envLevel * 0.7f;
+                    o[0] = v2 * n.envLevel * envGain * 0.7f;
                     n.meter.store (gateOn ? 1.0f : 0.0f, std::memory_order_relaxed);
                     break;
                 }
@@ -923,6 +940,12 @@ void Engine::render (float* L, float* R, int numSamples, const juce::MidiBuffer&
 
         outL = softClip (outL);
         outR = softClip (outR);
+        if (std::abs (g->pan) > 1.0e-4f)
+        {
+            const float angle = (g->pan + 1.0f) * juce::MathConstants<float>::pi * 0.25f;
+            outL *= std::cos (angle) * 1.414f;
+            outR *= std::sin (angle) * 1.414f;
+        }
         L[s] += outL;
         R[s] += outR;
         peak = juce::jmax (peak, std::abs (outL));

@@ -391,6 +391,13 @@ LocalHeartEditor::LocalHeartEditor (LocalHeartProcessor& p)
     addAndMakeVisible (viewport);
     addAndMakeVisible (ruler);
     addAndMakeVisible (lane);
+    laneHeight = ui->laneHeight();
+    lane.onResize = [this] (int h, bool done)
+    {
+        laneHeight = h <= 0 ? 0 : h + 2;             // +2 : marge au-dessus de la piste
+        if (done) ui->set ("laneH", laneHeight);     // mémorisé (et remet la page en place)
+        else { resized(); repaint(); }
+    };
 
     // Potards rapides du synthé localHeart (visibles quand il joue)
     macros[0] = std::make_unique<MacroKnob> (proc, "CUTOFF", lh::mod::Type::vcf, 0);
@@ -817,7 +824,8 @@ void LocalHeartEditor::resized()
 
     // --- Règle + piano roll ---------------------------------------------------
     auto ruleRow = r.removeFromTop (26);
-    auto laneRow = r.removeFromBottom (juce::jlimit (90, 140, r.getHeight() / 5));
+    const int laneDefault = juce::jlimit (110, 170, r.getHeight() / 4);
+    auto laneRow = r.removeFromBottom (juce::jlimit (80, juce::jmax (80, r.getHeight() * 2 / 3), laneHeight > 0 ? laneHeight : laneDefault));
     viewport.setBounds (r);
     pianoRoll.fitWidth = r.getWidth() - viewport.getScrollBarThickness();
     pianoRoll.updateSize();

@@ -21,6 +21,7 @@ public:
     float crackle() const            { return (float) props->getDoubleValue ("wear", 0.0); }
     juce::String background() const  { return props->getValue ("background", {}); }
     float backgroundOpacity() const  { return (float) props->getDoubleValue ("bgOpacity", 0.35); }
+    int laneHeight() const           { return props->getIntValue ("laneH", 0); }
     bool rackOnRight() const         { return props->getBoolValue ("rackRight", false); }
     juce::StringArray toolOrder() const
     {

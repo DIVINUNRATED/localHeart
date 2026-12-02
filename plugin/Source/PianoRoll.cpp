@@ -986,7 +986,7 @@ juce::String EventLane::propName() const
 
 juce::Rectangle<int> EventLane::plotArea() const
 {
-    return getLocalBounds().withTrimmedLeft (SharedPianoRoll::keysW).reduced (0, 8);
+    return getLocalBounds().withTrimmedLeft (SharedPianoRoll::keysW).withTrimmedTop (gripH + 8).withTrimmedBottom (8);
 }
 
 float EventLane::yToNorm (int y) const
@@ -1024,6 +1024,22 @@ void EventLane::setNoteNorm (lh::Note& n, float v) const
         case Prop::fine: n.fine = std::abs (v - 0.5f) < 0.02f ? 0.0f : (float) juce::roundToInt ((v - 0.5f) * 200.0f); break;
         case Prop::rep:  n.rep = juce::roundToInt (v * 8.0f); break;
         default: break;
+    }
+}
+
+int EventLane::noteX (const lh::Note& n) const
+{
+    return (int) roll.beatToX (n.start) - roll.viewX() + 2;
+}
+
+float EventLane::defaultNorm() const
+{
+    switch (prop)
+    {
+        case Prop::vel:   return 99.0f / 126.0f;     // 100
+        case Prop::chVol: return 1.0f / 1.5f;        // 100 %
+        case Prop::rep:   return 0.0f;
+        default:          return 0.5f;
     }
 }
 
@@ -1098,28 +1114,55 @@ void EventLane::paint (juce::Graphics& g)
     }
     else
     {
-        // Une tige par note (au début de la note), couleur = auteur
+        // Une tige par note (au début de la note), couleur = auteur ; le trait horizontal montre sa longueur
         const int base = centered() ? normToY (0.5f) : a.getBottom();
-        for (auto& [id, n] : proc.getTrack().notes)
+        const bool dragging = drag == Drag::grab;
+        const auto target = dragging || drag == Drag::paint ? std::vector<juce::String>() : notesAt (hover);
+        auto isHot = [&] (const juce::String& id)
         {
-            const int x = (int) roll.beatToX (n.start) - vx + 2;
-            if (x < SharedPianoRoll::keysW - 4 || x > b.getRight() + 4) continue;
-            const float v = noteNorm (n);
-            const int y = normToY (v);
-            const bool sel = roll.isSelected (id);
-            auto c = roll.colourForUser ? roll.colourForUser (n.by) : theme::text;
-            if (roll.hasSelection() && ! sel) c = c.withAlpha (0.35f);
-            g.setColour (c);
-            g.fillRect (x - 1, juce::jmin (y, base), 2, std::abs (base - y));
-            g.fillEllipse ((float) x - 4.0f, (float) y - 4.0f, 9.0f, 9.0f);
-            g.setColour (juce::Colours::black);
-            g.drawEllipse ((float) x - 4.0f, (float) y - 4.0f, 9.0f, 9.0f, 1.0f);
-        }
-        if (hover.x > SharedPianoRoll::keysW)
+            if (dragging) return std::any_of (grabbed.begin(), grabbed.end(), [&] (auto& p) { return p.first == id; });
+            return std::find (target.begin(), target.end(), id) != target.end();
+        };
+        const lh::Note* labelled = nullptr;
+        auto& notes = proc.getTrack().notes;
+        for (int pass = 0; pass < 2; ++pass)             // les notes visées passent par-dessus
+            for (auto& [id, n] : notes)
+            {
+                const bool hot = isHot (id);
+                if (hot != (pass == 1)) continue;
+                const int x = noteX (n), xEnd = x + (int) (n.len * roll.pxPerBeat()) - 3;
+                if (xEnd < SharedPianoRoll::keysW || x > b.getRight() + 6) continue;
+                const int y = noteY (n);
+                auto c = roll.colourForUser ? roll.colourForUser (n.by) : theme::text;
+                if (roll.isSelected (id)) c = theme::accent().brighter (0.35f);
+                if (hot) c = juce::Colours::white;
+                g.setColour (c.withAlpha (0.45f));
+                g.fillRect (x, y - 1, juce::jmax (0, xEnd - x), 2);
+                g.setColour (c);
+                g.fillRect (x - 2, juce::jmin (y, base), 4, std::abs (base - y));
+                const float r = hot ? 7.0f : 5.5f;
+                g.fillEllipse ((float) x - r, (float) y - r, r * 2.0f, r * 2.0f);
+                g.setColour (juce::Colours::black);
+                g.drawEllipse ((float) x - r, (float) y - r, r * 2.0f, r * 2.0f, 1.2f);
+                if (hot && (labelled == nullptr || std::abs (y - hover.y) < std::abs (noteY (*labelled) - hover.y))) labelled = &n;
+            }
+        // Valeur réelle de la note visée
+        juce::String label;
+        juce::Point<int> at;
+        if (labelled != nullptr) { label = valueText (noteNorm (*labelled)); at = { noteX (*labelled), noteY (*labelled) }; }
+        else if (drag == Drag::paint) { label = valueText (yToNorm (hover.y)); at = hover; }
+        if (label.isNotEmpty())
         {
+            const auto f = theme::font (13.0f, 700);
+            juce::Rectangle<int> tag (at.x + 11, at.y - 10, juce::GlyphArrangement::getStringWidthInt (f, label) + 12, 19);
+            if (tag.getRight() > b.getRight()) tag.setX (at.x - 11 - tag.getWidth());
+            tag.setY (juce::jlimit (gripH + 1, juce::jmax (gripH + 1, b.getBottom() - tag.getHeight()), tag.getY()));
+            g.setColour (juce::Colour (0xff031008));
+            g.fillRect (tag);
             g.setColour (theme::text);
-            g.setFont (theme::font (11.0f, 600));
-            g.drawText (valueText (yToNorm (hover.y)), hover.x + 8, hover.y - 16, 90, 14, juce::Justification::centredLeft);
+            g.drawRect (tag, 1);
+            g.setFont (f);
+            g.drawText (label, tag, juce::Justification::centred, false);
         }
     }
 
@@ -1135,8 +1178,13 @@ void EventLane::paint (juce::Graphics& g)
     g.setColour (theme::text);
     g.setFont (theme::caps (11.0f));
     g.drawFittedText (propName(), head.withTrimmedTop (32).reduced (4, 0).withHeight (30), juce::Justification::centredTop, 2);
-    g.setColour (juce::Colours::black);
-    g.drawHorizontalLine (0, 0.0f, (float) b.getWidth());
+
+    // Poignée du haut : se tire pour agrandir la piste
+    const bool gripHot = drag == Drag::resize || (drag == Drag::none && hover.y >= 0 && hover.y < gripH);
+    g.setColour (gripHot ? theme::text : juce::Colour (0xff10411f));
+    g.fillRect (0, 0, b.getWidth(), gripH - 1);
+    g.setColour (gripHot ? juce::Colour (0xff06170c) : theme::text);
+    for (int k = -1; k <= 1; ++k) g.fillRect (b.getCentreX() - 16, (gripH - 1) / 2 + k * 2, 32, 1);
 }
 
 void EventLane::showMenu()
@@ -1164,68 +1212,205 @@ void EventLane::showMenu()
     });
 }
 
-void EventLane::applyAt (int x, int y, int fromX)
+//==============================================================================
+// Souris
+void EventLane::setChannelNorm (float v)
 {
-    const float v = yToNorm (y);
-    if (isChannel())
-    {
-        auto& t = proc.getTrack();
-        float vol = t.chVol, pan = t.chPan, pitch = t.chPitch;
-        if (prop == Prop::chVol)   vol = v * 1.5f;
-        if (prop == Prop::chPan)   pan = std::abs (v - 0.5f) < 0.02f ? 0.0f : v * 2.0f - 1.0f;
-        if (prop == Prop::chPitch) pitch = (float) juce::roundToInt ((v - 0.5f) * 48.0f);
-        if (vol != t.chVol || pan != t.chPan || pitch != t.chPitch) proc.setChannel (vol, pan, pitch);
-        repaint();
-        return;
-    }
+    auto& t = proc.getTrack();
+    float vol = t.chVol, pan = t.chPan, pitch = t.chPitch;
+    if (prop == Prop::chVol)   vol = std::abs (v - 1.0f / 1.5f) < 0.01f ? 1.0f : v * 1.5f;
+    if (prop == Prop::chPan)   pan = std::abs (v - 0.5f) < 0.02f ? 0.0f : v * 2.0f - 1.0f;
+    if (prop == Prop::chPitch) pitch = (float) juce::roundToInt ((v - 0.5f) * 48.0f);
+    if (vol != t.chVol || pan != t.chPan || pitch != t.chPitch) proc.setChannel (vol, pan, pitch);
+    repaint();
+}
 
-    // Toutes les notes dont le début est sous le trait de la souris
-    const int x0 = juce::jmin (x, fromX) - 5, x1 = juce::jmax (x, fromX) + 5;
-    const int vx = roll.viewX();
-    std::vector<lh::Note> changed;
+juce::String EventLane::headAt (juce::Point<int> p) const
+{
+    juce::String best;
+    int bestDist = 11 * 11;
     for (auto& [id, n] : proc.getTrack().notes)
     {
-        if (roll.hasSelection() && ! roll.isSelected (id)) continue;
-        const int nx = (int) roll.beatToX (n.start) - vx + 2;
-        if (nx < x0 || nx > x1) continue;
-        auto m = n;
-        setNoteNorm (m, v);
-        if (m.vel != n.vel || m.pan != n.pan || m.rel != n.rel || m.fine != n.fine || m.rep != n.rep)
-            changed.push_back (m);
+        const int dx = noteX (n) - p.x, dy = noteY (n) - p.y, d = dx * dx + dy * dy;
+        // à égalité (accord), la note sélectionnée passe devant
+        if (d < bestDist || (d == bestDist && best.isNotEmpty() && roll.isSelected (id) && ! roll.isSelected (best))) { bestDist = d; best = id; }
+    }
+    return best;
+}
+
+std::vector<juce::String> EventLane::notesAt (juce::Point<int> p) const
+{
+    if (isChannel() || p.x < SharedPianoRoll::keysW || p.y < gripH) return {};
+    if (auto head = headAt (p); head.isNotEmpty()) return { head };
+
+    // Sinon la tige la plus proche, ou la note qui dure à cet endroit : toutes les notes qui démarrent ensemble
+    auto& notes = proc.getTrack().notes;
+    const lh::Note* ref = nullptr;
+    int refDist = 9;
+    for (auto& [id, n] : notes)
+        if (const int d = std::abs (noteX (n) - p.x); d < refDist) { refDist = d; ref = &n; }
+    if (ref == nullptr)
+    {
+        const double beat = roll.xToBeat (p.x + roll.viewX());
+        for (auto& [id, n] : notes)
+            if (beat >= n.start && beat < n.start + n.len && (ref == nullptr || n.start > ref->start)) ref = &n;
+    }
+    if (ref == nullptr) return {};
+
+    std::vector<juce::String> all, sel;
+    for (auto& [id, n] : notes)
+        if (std::abs (n.start - ref->start) < 1.0e-6)
+        {
+            all.push_back (id);
+            if (roll.isSelected (id)) sel.push_back (id);
+        }
+    return sel.empty() ? all : sel;      // dans un accord, la sélection permet de viser une seule note
+}
+
+void EventLane::apply (const std::vector<std::pair<juce::String, float>>& values)
+{
+    std::vector<lh::Note> changed;
+    auto& notes = proc.getTrack().notes;
+    for (auto& [id, v] : values)
+    {
+        auto it = notes.find (id);
+        if (it == notes.end()) continue;             // effacée entre-temps par l'autre
+        auto m = it->second;
+        setNoteNorm (m, juce::jlimit (0.0f, 1.0f, v));
+        auto& n = it->second;
+        if (m.vel != n.vel || m.pan != n.pan || m.rel != n.rel || m.fine != n.fine || m.rep != n.rep) changed.push_back (m);
     }
     for (auto& n : changed) proc.setNote (n);
-    if (! changed.empty() && prop == Prop::vel) proc.auditionNote (changed.front().pitch, changed.front().vel);
+
+    // On entend le réglage (sauf pendant la lecture, où on l'entend déjà)
+    const auto now = juce::Time::getMillisecondCounter();
+    if (! changed.empty() && ! proc.isPlaying() && now - lastAudition > 130)
+    {
+        lastAudition = now;
+        auto& n = changed.front();
+        proc.auditionNote (n.pitch, n.vel, n.pan, n.fine, n.rel);
+    }
     repaint();
+}
+
+void EventLane::paintStroke (juce::Point<int> from, juce::Point<int> to)
+{
+    // Toutes les notes traversées par le trait, à la hauteur du trait à cet endroit
+    const int x0 = juce::jmin (from.x, to.x) - 2, x1 = juce::jmax (from.x, to.x) + 2;
+    std::vector<std::pair<juce::String, float>> values;
+    for (auto& [id, n] : proc.getTrack().notes)
+    {
+        const int x = noteX (n);
+        if (x < x0 || x > x1) continue;
+        const float t = from.x == to.x ? 1.0f : juce::jlimit (0.0f, 1.0f, (float) (x - from.x) / (float) (to.x - from.x));
+        values.push_back ({ id, yToNorm (juce::roundToInt ((float) from.y + t * (float) (to.y - from.y))) });
+    }
+    apply (values);
 }
 
 void EventLane::mouseDown (const juce::MouseEvent& e)
 {
+    drag = Drag::none;
+    grabbed.clear();
+    grabbedGroup = false;
+    hover = last = e.getPosition();
+
+    if (e.y < gripH)
+    {
+        drag = Drag::resize;
+        resizeStartH = getHeight();
+        resizeStartY = e.getScreenY();
+        repaint();
+        return;
+    }
     if (e.x < SharedPianoRoll::keysW) { showMenu(); return; }
-    lastX = e.x;
-    applyAt (e.x, e.y, e.x);
+    if (isChannel()) { drag = Drag::channel; setChannelNorm (yToNorm (e.y)); return; }
+
+    auto& notes = proc.getTrack().notes;
+    grabNorm = yToNorm (e.y);
+    const auto targets = notesAt (e.getPosition());
+    const auto head = headAt (e.getPosition());
+    if (head.isNotEmpty())
+    {
+        // On tient la poignée : pas de saut. Si la note est sélectionnée, toute la sélection bouge avec elle.
+        if (roll.isSelected (head))
+            for (auto& [id, n] : notes) if (roll.isSelected (id)) grabbed.push_back ({ id, noteNorm (n) });
+        if (grabbed.size() < 2) grabbed = { { head, noteNorm (notes.at (head)) } };
+        grabbedGroup = grabbed.size() > 1;
+        drag = Drag::grab;
+    }
+    else if (! targets.empty())
+    {
+        // Clic ailleurs sur la tige ou la note : la valeur vient sous la souris
+        for (auto& id : targets) grabbed.push_back ({ id, grabNorm });
+        drag = Drag::grab;
+        apply (grabbed);
+    }
+    else drag = Drag::paint;
+    repaint();
 }
 
 void EventLane::mouseDrag (const juce::MouseEvent& e)
 {
-    if (e.getMouseDownX() < SharedPianoRoll::keysW) return;
     hover = e.getPosition();
-    applyAt (e.x, e.y, lastX);
-    lastX = e.x;
+    switch (drag)
+    {
+        case Drag::none:    return;
+        case Drag::resize:  if (onResize) onResize (resizeStartH + resizeStartY - e.getScreenY(), false); return;
+        case Drag::channel: setChannelNorm (yToNorm (e.y)); return;
+        case Drag::paint:   paintStroke (last, hover); break;
+        case Drag::grab:
+            if (! grabbedGroup && std::abs (e.x - e.getMouseDownX()) > 10)
+            {
+                drag = Drag::paint;                  // on part sur le côté : on dessine les valeurs des notes suivantes
+                paintStroke (last, hover);
+            }
+            else
+            {
+                const float d = yToNorm (e.y) - grabNorm;
+                auto values = grabbed;
+                for (auto& v : values) v.second += d;
+                apply (values);
+            }
+            break;
+    }
+    last = hover;
 }
 
-void EventLane::mouseUp (const juce::MouseEvent&) {}
+void EventLane::mouseUp (const juce::MouseEvent&)
+{
+    if (drag == Drag::resize && onResize) onResize (getHeight(), true);
+    drag = Drag::none;
+    grabbed.clear();
+    repaint();
+}
 
 void EventLane::mouseMove (const juce::MouseEvent& e)
 {
     hover = e.getPosition();
-    setMouseCursor (e.x < SharedPianoRoll::keysW ? juce::MouseCursor::PointingHandCursor : juce::MouseCursor::CrosshairCursor);
+    setMouseCursor (e.y < gripH ? juce::MouseCursor::UpDownResizeCursor
+                    : e.x < SharedPianoRoll::keysW ? juce::MouseCursor::PointingHandCursor
+                    : isChannel() || ! notesAt (hover).empty() ? juce::MouseCursor::UpDownLeftRightResizeCursor
+                    : juce::MouseCursor::CrosshairCursor);
+    repaint();
+}
+
+void EventLane::mouseExit (const juce::MouseEvent&)
+{
+    hover = { -1, -1 };
     repaint();
 }
 
 void EventLane::mouseDoubleClick (const juce::MouseEvent& e)
 {
+    // Double-clic : valeur par défaut (ou hauteur par défaut sur la poignée du haut)
+    const auto held = grabbed;
+    drag = Drag::none;
+    grabbed.clear();
+    if (e.y < gripH) { if (onResize) onResize (0, true); return; }
     if (e.x < SharedPianoRoll::keysW) return;
-    // Double-clic : valeur par défaut
-    const float def = prop == Prop::vel ? 99.0f / 126.0f : prop == Prop::chVol ? 1.0f / 1.5f : prop == Prop::rep ? 0.0f : 0.5f;
-    applyAt (e.x, normToY (def), e.x);
+    if (isChannel()) { setChannelNorm (defaultNorm()); return; }
+    auto values = held;
+    for (auto& v : values) v.second = defaultNorm();
+    apply (values);
 }

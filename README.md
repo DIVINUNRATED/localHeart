@@ -31,7 +31,7 @@ Bosser à plusieurs sur les mêmes pistes, chacun dans son FL Studio, en direct.
 | Copier / couper / coller | Ctrl/Cmd + C / X / V, ou clic droit dans le vide |
 | Dupliquer à la suite | Ctrl/Cmd + B (comme FL ; rien de sélectionné = tout le motif, la boucle s'agrandit) ou Ctrl/Cmd + D |
 | Effacer | Clic droit (maintenu en glissant : efface tout ce qui est survolé), double-clic, Suppr |
-| Piste de contrôle | Sous le piano roll : « Control ▾ » pour choisir vélocité, pan, release, pitch fin, répétition, ou pan / volume / pitch de la piste. Glisser pour dessiner, double-clic = valeur par défaut |
+| Piste de contrôle | Sous le piano roll : « Control ▾ » pour choisir vélocité, pan, release, pitch fin, répétition, ou pan / volume / pitch de la piste. Tirer une note vers le haut / bas, balayer pour dessiner une rampe, double-clic = valeur par défaut. Si la note tirée est dans la sélection, toute la sélection bouge. Tirer le bord du haut agrandit la piste |
 | Déplacer la sélection | Flèches (Maj + haut/bas = une octave) |
 | Zoom | Ctrl/Cmd + molette (horizontal), Alt + molette (hauteur), pincement trackpad, boutons loupe |
 | Déplacer la vue | Molette, Maj + molette, Ctrl + clic droit glissé, clic molette glissé |

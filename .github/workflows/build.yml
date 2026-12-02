@@ -35,6 +35,13 @@ jobs:
           if [ -f "$LHT.exe" ]; then LHT="$LHT.exe"; fi
           bash plugin/Tests/ci/two-users.sh "$LHT" server
 
+      - name: Test (piste Control, souris et son)
+        shell: bash
+        run: |
+          LHT=build/lhtest_artefacts/Release/lhtest
+          if [ -f "$LHT.exe" ]; then LHT="$LHT.exe"; fi
+          LOCALHEART_SERVER=ws://127.0.0.1:1 "$LHT" --control-test
+
       - name: Installateur Windows
         if: runner.os == 'Windows'
         shell: pwsh

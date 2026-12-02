@@ -11,6 +11,7 @@
 #include "../Source/PluginProcessor.h"
 #include "../Source/MidiImport.h"
 #include "../Source/PluginEditor.h"
+#include "ControlTest.h"
 
 #if JUCE_MAC
  #include <CoreFoundation/CoreFoundation.h>
@@ -115,6 +116,10 @@ int main (int argc, char** argv)
         auto s = stateFile.loadFileAsString();
         proc->setStateInformation (s.toRawUTF8(), (int) s.getNumBytesAsUTF8());
     }
+
+    // Test de la piste Control : souris et son  (--control-test)
+    if (args.contains ("--control-test"))
+        return controltest::run (dynamic_cast<LocalHeartProcessor&> (*proc), arg (args, "--control-snapshot"), [] { pumpMessages(); });
 
     // Option : activer le patch modulaire de départ  (--default-patch)
     if (args.contains ("--studio-patch"))

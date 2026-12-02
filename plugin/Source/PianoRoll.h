@@ -131,28 +131,51 @@ public:
     void mouseDrag (const juce::MouseEvent&) override;
     void mouseUp (const juce::MouseEvent&) override;
     void mouseMove (const juce::MouseEvent&) override;
+    void mouseExit (const juce::MouseEvent&) override;
     void mouseDoubleClick (const juce::MouseEvent&) override;
 
     Prop prop = Prop::vel;
 
+    /** Bord du haut tiré à la souris : nouvelle hauteur voulue (0 = hauteur par défaut). done = souris relâchée. */
+    std::function<void (int height, bool done)> onResize;
+
+    // Géométrie (aussi utilisée par le banc de test)
+    static constexpr int gripH = 9;                       // poignée de redimensionnement, en haut
+    int noteX (const lh::Note&) const;
+    int noteY (const lh::Note& n) const   { return normToY (noteNorm (n)); }
+    int normToY (float n) const;
+
 private:
+    // resize : hauteur de la piste ; channel : valeur de piste ;
+    // grab : on tient une ou plusieurs notes ; paint : on dessine les valeurs en balayant
+    enum class Drag { none, resize, channel, grab, paint } drag = Drag::none;
+
     void showMenu();
-    void applyAt (int x, int y, int lastX);
     bool isChannel() const   { return prop == Prop::chPan || prop == Prop::chVol || prop == Prop::chPitch; }
     bool centered() const    { return prop == Prop::pan || prop == Prop::fine || prop == Prop::chPan || prop == Prop::chPitch; }
     float noteNorm (const lh::Note&) const;
     void setNoteNorm (lh::Note&, float) const;
     float channelNorm() const;
+    void setChannelNorm (float);
+    float defaultNorm() const;
     juce::String valueText (float norm) const;
     juce::String propName() const;
     juce::Rectangle<int> plotArea() const;
     float yToNorm (int y) const;
-    int normToY (float n) const;
+
+    juce::String headAt (juce::Point<int>) const;                       // poignée ronde sous la souris
+    std::vector<juce::String> notesAt (juce::Point<int>) const;         // notes visées par la souris
+    void apply (const std::vector<std::pair<juce::String, float>>&);    // écrit les valeurs (et fait entendre)
+    void paintStroke (juce::Point<int> from, juce::Point<int> to);
 
     LocalHeartProcessor& proc;
     SharedPianoRoll& roll;
-    int lastX = 0;
-    juce::Point<int> hover { -1, -1 };
+    juce::Point<int> hover { -1, -1 }, last;
+    std::vector<std::pair<juce::String, float>> grabbed;                // notes tenues et leur valeur de départ
+    bool grabbedGroup = false;
+    float grabNorm = 0.0f;
+    int resizeStartH = 0, resizeStartY = 0;
+    juce::uint32 lastAudition = 0;
 };
 
 //==============================================================================

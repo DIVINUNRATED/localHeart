@@ -87,7 +87,7 @@ public:
     void useBuiltinPiano();
 
     /** Fait entendre une note tout de suite (quand on la pose ou qu'on clique sur le clavier). */
-    void auditionNote (int pitch, int velocity = 100);
+    void auditionNote (int pitch, int velocity = 100, float pan = 0.0f, float fine = 0.0f, float rel = 0.5f);
     int getAuditionPitch() const             { return auditionPitch.load(); }
 
     void loadPlugin (int slot, const juce::PluginDescription&);
@@ -172,12 +172,13 @@ private:
     bool applyingRemote = false;
 
     // Notes jouées à la souris (thread message -> thread audio)
-    struct AudEv { bool on; int pitch; int vel; };
+    struct AudEv { bool on = false; int pitch = 0; int vel = 0; float pan = 0.0f, fine = 0.0f; };
     juce::AbstractFifo audFifo { 256 };
     std::array<AudEv, 256> audBuf {};
-    std::vector<std::pair<juce::uint32, int>> pendingOffs;
+    struct PendingOff { juce::uint32 at; int key, pitch, vel; };   // key : touche affichée, pitch : note jouée
+    std::vector<PendingOff> pendingOffs;
     std::atomic<int> auditionPitch { -1 };
-    void pushAudition (bool on, int pitch, int vel);
+    void pushAudition (const AudEv&);
 
     // Rack modulaire
     lh::mod::Engine modular;

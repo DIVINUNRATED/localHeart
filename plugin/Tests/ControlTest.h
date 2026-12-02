@@ -2,6 +2,7 @@
 // Test de la piste Control : souris simulée sur chaque contrôle, puis mesure du son.
 //   lhtest --control-test [--control-snapshot image.png]
 #include <iostream>
+#include <typeinfo>
 #include "../Source/PluginEditor.h"
 #include "../Source/BuiltinSynth.h"
 #include "../Source/Modular.h"
@@ -131,7 +132,8 @@ inline int run (LocalHeartProcessor& proc, const juce::String& snapshot, const s
     settle();
 
     auto& notes = proc.getTrack().notes;
-    for (auto ids = notes; auto& [id, n] : ids) proc.deleteNote (id);
+    const auto before = notes;
+    for (auto& [id, n] : before) proc.deleteNote (id);
 
     // Dessine 4 notes à la souris, comme l'utilisateur : la dernière reste sélectionnée
     for (double b : { 0.0, 4.0, 8.0, 12.0 })

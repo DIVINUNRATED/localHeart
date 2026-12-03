@@ -60,8 +60,9 @@ private:
 };
 
 //==============================================================================
-// Panneau « Pistes » : toutes les pistes de la room (comme un channel rack partagé)
-class TracksPanel : public juce::Component, private juce::ChangeListener
+// Panneau « Pistes » : toutes les pistes de la room (comme un channel rack partagé).
+// Elles jouent toutes ensemble ; S = solo, M = muet (chacun les siens). Glisser une piste dans FL = ses notes en MIDI.
+class TracksPanel : public juce::Component, public juce::TooltipClient, private juce::ChangeListener
 {
 public:
     explicit TracksPanel (LocalHeartProcessor&);
@@ -69,19 +70,33 @@ public:
     void paint (juce::Graphics&) override;
     void resized() override;
     void mouseDown (const juce::MouseEvent&) override;
+    void mouseDrag (const juce::MouseEvent&) override;
+    void mouseUp (const juce::MouseEvent&) override;
     void mouseMove (const juce::MouseEvent&) override;
     void mouseExit (const juce::MouseEvent&) override;
+    void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
+    juce::String getTooltip() override;
     std::function<juce::Colour (const juce::String&)> colourForUser;
 private:
+    enum class Zone { none, row, solo, mute };
     void changeListenerCallback (juce::ChangeBroadcaster*) override;
     juce::StringArray names() const;
-    LocalHeartProcessor& proc;
-    juce::TextButton addBtn;
-    int hoverRow = -1;
+    void showMenu (const juce::String& track);
+    void exportAll();
     int cellAt (juce::Point<int>) const;
-    juce::String lastSig;
+    Zone zoneAt (juce::Point<int>, int& row) const;
+    juce::Rectangle<int> listArea() const;
     juce::Rectangle<int> cellBounds (int i) const;
-    static constexpr int rowH = 40, cols = 3, cellH = 74;
+    static juce::Rectangle<int> soloBounds (juce::Rectangle<int> cell) { return { cell.getRight() - 54, cell.getCentreY() - 10, 22, 20 }; }
+    static juce::Rectangle<int> muteBounds (juce::Rectangle<int> cell) { return { cell.getRight() - 28, cell.getCentreY() - 10, 22, 20 }; }
+    LocalHeartProcessor& proc;
+    juce::TextButton addBtn, allBtn;
+    std::unique_ptr<juce::FileChooser> chooser;
+    int hoverRow = -1, scroll = 0;
+    Zone hoverZone = Zone::none;
+    juce::String pressed;                  // piste sous la souris au clic (ouverte au relâchement, sauf si on la glisse)
+    bool dragged = false;
+    juce::String lastSig;
 };
 
 //==============================================================================

@@ -147,6 +147,7 @@ inline int run (LocalHeartProcessor& proc, const juce::String& snapshot, const s
     using Prop = EventLane::Prop;
     juce::SharedResourcePointer<UiSettings> ui;
     const int savedH = ui->laneHeight();
+    ui->set ("laneH", 0);                        // hauteur automatique, quels que soient les réglages de la machine
     std::unique_ptr<juce::AudioProcessorEditor> ed (proc.createEditorIfNeeded());
     auto settle = [&] { for (int i = 0; i < 12; ++i) pump(); };
     settle();
@@ -154,8 +155,6 @@ inline int run (LocalHeartProcessor& proc, const juce::String& snapshot, const s
     auto* lane = findChild<EventLane> (*ed);
     check (roll != nullptr && lane != nullptr, "piano roll et piste Control trouves");
     if (roll == nullptr || lane == nullptr) return 1;
-    ui->set ("laneH", 0);
-    settle();
 
     auto& notes = proc.getTrack().notes;
     const auto before = notes;

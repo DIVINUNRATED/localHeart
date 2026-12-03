@@ -205,6 +205,17 @@ LocalHeartEditor::LocalHeartEditor (LocalHeartProcessor& p)
             if (safe != nullptr) safe->setButtonText ("Copier");
         });
     };
+    setupCapsLabel (modeLbl, "ENSEMBLE");
+    liveBtn.setButtonText ("LIVE");
+    liveBtn.setColour (juce::TextButton::buttonOnColourId, text);
+    liveBtn.setTooltip (u8 ("Écoute en direct : tu entends les notes que les autres essaient, leur clavier, et leur lecture quand ton FL est à l'arrêt"));
+    liveBtn.onClick = [this] { auto& se = proc.getSession(); se.setLive (! se.isLive()); refresh(); };
+    lockBtn.setButtonText ("LOCK IN");
+    lockBtn.setColour (juce::TextButton::buttonOnColourId, warn);
+    lockBtn.setTooltip (u8 ("Chacun de son côté : tes modifs restent chez toi et celles des autres attendent. Re-clique pour revenir et tout réunir"));
+    lockBtn.onClick = [this] { toggleLock(); };
+    addAndMakeVisible (liveBtn);
+    addAndMakeVisible (lockBtn);
     settingsBtn.setButtonText ("Serveur");
     settingsBtn.setTooltip ("Adresse du serveur localHeart");
     settingsBtn.onClick = [this] { showServerSettings(); };
@@ -699,7 +710,9 @@ void LocalHeartEditor::paintUsers (juce::Graphics& g, juce::Rectangle<int> area)
     {
         const bool me = id == s.getMyId();
         auto label = u.name.toUpperCase() + (me ? " (TOI)" : "");
-        auto focus = u.focus.isNotEmpty() ? u.focus : juce::String ("...");
+        const bool isLocked = me ? s.isLocked() : u.locked, isLive = me ? s.isLive() : u.live;
+        auto focus = isLocked ? juce::String ("LOCK IN") : u.focus.isNotEmpty() ? u.focus : juce::String ("...");
+        if (isLive && ! isLocked) focus << u8 (" · écoute");
         auto fName = caps (13.0f), fFocus = font (10.5f);
         const int w = juce::jmax (juce::GlyphArrangement::getStringWidthInt (fName, label),
                                   juce::GlyphArrangement::getStringWidthInt (fFocus, focus)) + 40;
@@ -710,7 +723,7 @@ void LocalHeartEditor::paintUsers (juce::Graphics& g, juce::Rectangle<int> area)
         g.setColour (text);
         g.setFont (fName);
         g.drawText (label, chip.getX() + 28, chip.getY() + 3, w - 32, chip.getHeight() / 2 - 1, juce::Justification::bottomLeft);
-        g.setColour (dim);
+        g.setColour (isLocked ? warn : dim);
         g.setFont (fFocus);
         g.drawText (focus, chip.getX() + 28, chip.getCentreY() + 1, w - 32, chip.getHeight() / 2 - 3, juce::Justification::topLeft);
         x += w + 8;
@@ -769,7 +782,15 @@ void LocalHeartEditor::resized()
         take (88, nullptr, &copyBtn, 6);
         take (100, nullptr, &leaveBtn, 16);
     }
-    take (74, &bpmLbl, &bpmEdit, 0);
+    take (74, &bpmLbl, &bpmEdit, 16);
+    if (inRoom)
+    {
+        const int w = juce::jlimit (80, 130, (fields.getWidth() - 8) / 2);
+        modeLbl.setBounds (labels.withWidth (w * 2 + 8));
+        liveBtn.setBounds (fields.removeFromLeft (w));
+        fields.removeFromLeft (8);
+        lockBtn.setBounds (fields.removeFromLeft (w));
+    }
 
     auto rowB = head.withY (headerArea.getY() + 84).withHeight (34);
     rowB.removeFromRight (22);                  // voyant de connexion
@@ -823,8 +844,7 @@ void LocalHeartEditor::resized()
     toolbar.setBounds (barFields.removeFromLeft (juce::jmin (toolbar.requiredWidth(), barFields.getWidth() - 100)));
     barFields.removeFromLeft (10);
     wingsBtn.setBounds (barFields.removeFromLeft (96).expanded (0, 6));
-    barFields.removeFromLeft (12);
-    trackStatusLbl.setBounds (barFields);
+    trackStatusLbl.setBounds (barLabels);         // au-dessus des outils : il y a la place de tout lire
     soundPage.setBounds (getLocalBounds());
     chromeDirty = true;
 
@@ -852,13 +872,22 @@ void LocalHeartEditor::refresh()
     joinBtn.setVisible (! inRoom);
     copyBtn.setVisible (inRoom && s.getRoom().isNotEmpty());
     leaveBtn.setVisible (inRoom);
+    modeLbl.setVisible (inRoom);
+    liveBtn.setVisible (inRoom);
+    lockBtn.setVisible (inRoom);
+    liveBtn.setToggleState (s.isLive() && ! s.isLocked(), juce::dontSendNotification);
+    liveBtn.setEnabled (online && ! s.isLocked());
+    lockBtn.setToggleState (s.isLocked(), juce::dontSendNotification);
+    lockBtn.setEnabled (online || s.isLocked());
     leaveBtn.setButtonText (online ? "Quitter" : "Annuler");
     nameEdit.setEnabled (! inRoom);
     codeLbl.setText (inRoom ? "ROOM" : "CODE DE LA ROOM", juce::dontSendNotification);
     if (inRoom != (roomCodeArea.getWidth() > 0)) resized();
 
-    statusLbl.setText (s.getStatusText(), juce::dontSendNotification);
-    statusLbl.setColour (juce::Label::textColourId, online ? accent().brighter (0.3f) : (s.getLastError().isNotEmpty() ? warn : dim));
+    const auto lockText = u8 ("Lock in · ") + juce::String (s.getLockedChanges()) + (s.getLockedChanges() > 1 ? " modifs" : " modif") + u8 (" à toi, ")
+                        + juce::String (s.getWaitingChanges()) + " en attente des autres";
+    statusLbl.setText (s.isLocked() ? lockText : s.getStatusText(), juce::dontSendNotification);
+    statusLbl.setColour (juce::Label::textColourId, s.isLocked() ? warn : online ? accent().brighter (0.3f) : (s.getLastError().isNotEmpty() ? warn : dim));
 
     if (! trackEdit.hasKeyboardFocus (true))
         trackEdit.setText (proc.getTrackId(), false);
@@ -910,7 +939,12 @@ void LocalHeartEditor::refresh()
     juce::String status;
     juce::Colour statusCol = dim;
     const double sb = s.getSharedBpm(), fb = proc.getBpm();
-    if (anyMissing)
+    if (const auto who = proc.getFollowedName(); who.isNotEmpty())
+    {
+        status = u8 ("LIVE : tu écoutes la lecture de ") + who;
+        statusCol = accent();
+    }
+    else if (anyMissing)
     {
         status = proc.getRenderStatus().isNotEmpty() ? proc.getRenderStatus()
                                                      : u8 ("Plugin manquant : le son vient d'un autre participant");
@@ -1127,10 +1161,32 @@ void LocalHeartEditor::paintRackContent (juce::Graphics& g)
 
     if (! noFxArea.isEmpty())
     {
-        g.setColour (faint);
-        g.setFont (font (11.0f));
+        g.setColour (text.withAlpha (0.6f));
+        g.setFont (font (11.5f));
         g.drawText (u8 ("Aucun effet \xe2\x80\x94 \xc2\xab + Effet \xc2\xbb pour en ajouter"), noFxArea, juce::Justification::centredLeft);
     }
+}
+
+void LocalHeartEditor::toggleLock()
+{
+    auto& s = proc.getSession();
+    if (! s.isLocked()) { s.lockIn(); refresh(); return; }
+    const int mine = s.getLockedChanges();
+    if (mine == 0) { s.unlock (true); refresh(); return; }
+
+    juce::PopupMenu m;
+    m.addSectionHeader (u8 ("Revenir avec les autres"));
+    m.addItem (1, u8 ("Partager mon travail (") + juce::String (mine) + (mine > 1 ? " modifs)" : " modif)"));
+    m.addItem (2, u8 ("Jeter mon travail et reprendre la version de la room"));
+    m.addSeparator();
+    m.addItem (3, "Rester en Lock in");
+    juce::Component::SafePointer<LocalHeartEditor> safe (this);
+    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&lockBtn), [safe] (int r)
+    {
+        if (safe == nullptr || (r != 1 && r != 2)) return;
+        safe->proc.getSession().unlock (r == 1);
+        safe->refresh();
+    });
 }
 
 void LocalHeartEditor::showServerSettings()

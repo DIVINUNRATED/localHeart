@@ -82,6 +82,18 @@ Clique sur les **ailes** à droite des outils : une page « rack modulaire » s'
 2. **Ton pote** : ouvre localHeart, colle le code dans **Code de la room**, puis **Rejoindre**.
 3. Une room n'existe que tant qu'elle est lancée : quand tout le monde est parti, elle se ferme au bout d'une minute.
 
+### Jouer et écouter ensemble
+
+- **Play fait jouer toutes les pistes en même temps**, calées entre elles. Une seule instance de localHeart suffit dans FL. Si tu en poses plusieurs, chacune sort la piste qu'elle a ouverte (pratique pour les envoyer sur des pistes de mixer différentes).
+- **S** (solo) : n'entendre que cette piste. Maj + clic pour en ajouter une. **M** (muet) : la couper. C'est chacun pour soi, ça ne change rien chez l'autre. **Tout jouer** remet tout.
+- **LIVE** : tu entends en direct les notes que les autres essaient, ce qu'ils jouent au clavier, et leur lecture quand ton FL est à l'arrêt. S'il te manque le plugin, c'est leur vrai son qui arrive.
+- **LOCK IN** : chacun de son côté. Tes modifs restent chez toi et celles des autres attendent. Re-clique pour revenir : tu partages ton travail (tout est réuni) ou tu le jettes. Si vous avez changé la même note, c'est la version de celui qui revient qui gagne.
+- **Clic droit sur une piste** : la supprimer pour tout le monde, ou exporter toutes les pistes en MIDI.
+
+### Mettre une piste dans un pattern de FL
+
+FL ne laisse pas un plugin créer des patterns tout seul. Dans FL, choisis un pattern vide, puis **glisse la piste** depuis la liste de localHeart vers FL : ses notes arrivent en MIDI. Pour ne pas l'entendre en double, mets ensuite la piste en muet dans localHeart.
+
 Le serveur (lancé avec `lancer-serveur.command`) doit tourner sur ton Mac. Son adresse est déjà réglée dans le plugin (bouton **Serveur** pour la changer).
 
 ## Tester aujourd'hui

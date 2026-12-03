@@ -54,6 +54,7 @@ set_target_properties(lh_assets PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
 target_sources(localHeart PRIVATE
     Source/PluginProcessor.cpp
+    Source/TrackEngine.cpp
     Source/PluginEditor.cpp
     Source/PianoRoll.cpp
     Source/EditorParts.cpp

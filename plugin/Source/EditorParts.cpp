@@ -1,4 +1,5 @@
 #include "EditorParts.h"
+#include "MidiImport.h"
 
 using namespace theme;
 
@@ -275,7 +276,7 @@ TracksPanel::TracksPanel (LocalHeartProcessor& p) : proc (p)
         auto* w = new juce::AlertWindow ("Nouvelle piste", u8 ("Nom de la piste (ton pote la verra dans sa liste) :"),
                                          juce::MessageBoxIconType::NoIcon);
         w->addTextEditor ("name", "", "");
-        w->addButton (juce::String::fromUTF8 ("Créer"), 1, juce::KeyPress (juce::KeyPress::returnKey));
+        w->addButton (u8 ("Créer"), 1, juce::KeyPress (juce::KeyPress::returnKey));
         w->addButton ("Annuler", 0, juce::KeyPress (juce::KeyPress::escapeKey));
         juce::Component::SafePointer<TracksPanel> safe (this);
         w->enterModalState (true, juce::ModalCallbackFunction::create ([safe, w] (int r)
@@ -285,8 +286,13 @@ TracksPanel::TracksPanel (LocalHeartProcessor& p) : proc (p)
         }), true);
     };
     addAndMakeVisible (addBtn);
+    allBtn.setButtonText ("Tout jouer");
+    allBtn.setTooltip (u8 ("Enlève les solos et les mutes : toutes les pistes jouent"));
+    allBtn.onClick = [this] { proc.getSession().playAll(); };
+    addChildComponent (allBtn);
     proc.getSession().addChangeListener (this);
     proc.addChangeListener (this);
+    changeListenerCallback (nullptr);
 }
 
 TracksPanel::~TracksPanel()
@@ -297,17 +303,24 @@ TracksPanel::~TracksPanel()
 
 void TracksPanel::changeListenerCallback (juce::ChangeBroadcaster*)
 {
-    // Ne redessine que si la liste des pistes, leur instrument ou qui est dessus a changé
+    // Ne redessine que si la liste des pistes, leur instrument, solo / mute ou qui est dessus a changé
     auto& s = proc.getSession();
     juce::String sig = proc.getTrackId();
     for (auto& n : names())
     {
         auto* t = s.getTrack (n);
-        sig << "|" << n << (t != nullptr ? t->firstInstrumentName() + t->patch.substring (0, 20) : juce::String());
+        sig << "|" << n << (s.isSolo (n) ? "S" : "") << (s.isMuted (n) ? "M" : "")
+            << (t != nullptr ? t->firstInstrumentName() + t->patch.substring (0, 20) : juce::String());
     }
     for (auto& [id, u] : s.getUsers()) sig << "#" << id << u.track;
     if (sig == lastSig) return;
+    if (! lastSig.startsWith (proc.getTrackId() + "|"))      // piste ouverte changée : on la garde visible
+    {
+        const int y = names().indexOf (proc.getTrackId()) * 40, h = listArea().getHeight();
+        if (h > 40) scroll = juce::jlimit (juce::jmax (0, y + 40 - h), juce::jmax (0, y), scroll);
+    }
     lastSig = sig;
+    allBtn.setVisible (s.anySolo() || ! s.getMuted().empty());
     repaint();
 }
 
@@ -315,42 +328,73 @@ juce::StringArray TracksPanel::names() const
 {
     juce::StringArray n;
     for (auto& [id, t] : proc.getSession().getTracks())
-    {
-        bool content = ! t.notes.empty();
-        for (auto& s : t.slots) content = content || s.used;
-        if (content || id == proc.getTrackId()) n.add (id);
-    }
+        if (t.hasContent() || id == proc.getTrackId()) n.add (id);
     n.sortNatural();
     return n;
+}
+
+juce::Rectangle<int> TracksPanel::listArea() const
+{
+    return getLocalBounds().withTrimmedTop (26).withTrimmedBottom (56);
 }
 
 void TracksPanel::resized()
 {
     addBtn.setBounds (getLocalBounds().removeFromBottom (32));
+    allBtn.setBounds (getLocalBounds().removeFromTop (22).removeFromRight (86));
 }
 
 juce::Rectangle<int> TracksPanel::cellBounds (int i) const
 {
-    return { 2, 2 + i * 40, getWidth() - 4, 36 };
+    return { 2, listArea().getY() + 2 + i * 40 - scroll, getWidth() - 4, 36 };
 }
 
 int TracksPanel::cellAt (juce::Point<int> pt) const
 {
-    if (pt.y >= getHeight() - 40) return -1;
-    const int i = (pt.y - 2) / 40;
+    if (! listArea().contains (pt)) return -1;
+    const int i = (pt.y - listArea().getY() - 2 + scroll) / 40;
     return juce::isPositiveAndBelow (i, names().size()) ? i : -1;
+}
+
+TracksPanel::Zone TracksPanel::zoneAt (juce::Point<int> pt, int& row) const
+{
+    row = cellAt (pt);
+    if (row < 0) return Zone::none;
+    const auto r = cellBounds (row);
+    return soloBounds (r).expanded (2).contains (pt) ? Zone::solo : muteBounds (r).expanded (2).contains (pt) ? Zone::mute : Zone::row;
 }
 
 void TracksPanel::paint (juce::Graphics& g)
 {
-    // Liste façon Pip-Boy : la piste en cours en barre verte pleine, numéro à droite
+    // Liste façon Pip-Boy : la piste en cours en barre verte pleine
     auto& s = proc.getSession();
     auto n = names();
+
+    // Ce qu'on entend avec Play
+    int heard = 0;
+    juce::String only;
+    for (auto& t : n) if (s.isAudible (t)) { ++heard; only = t; }
+    g.setFont (caps (12.5f));
+    g.setColour (heard == n.size() ? dim : warn);
+    g.drawText (heard == n.size() ? u8 ("PISTES  (jouent toutes ensemble)")
+                : heard == 1 ? u8 ("TU ENTENDS : ") + only
+                : u8 ("TU ENTENDS ") + juce::String (heard) + u8 (" PISTES SUR ") + juce::String (n.size()),
+                getLocalBounds().removeFromTop (22).withTrimmedLeft (2).withTrimmedRight (allBtn.isVisible() ? 92 : 0), juce::Justification::centredLeft);
+
+    g.setFont (font (11.5f));
+    g.setColour (text.withAlpha (0.7f));
+    g.drawText (u8 ("Glisse une piste dans FL : ses notes en MIDI"), getLocalBounds().withTrimmedBottom (36).removeFromBottom (16).withTrimmedLeft (2), juce::Justification::centredLeft);
+
+    const auto list = listArea();
+    scroll = juce::jlimit (0, juce::jmax (0, n.size() * 40 - list.getHeight()), scroll);
+    juce::Graphics::ScopedSaveState save (g);
+    g.reduceClipRegion (list);
     for (int i = 0; i < n.size(); ++i)
     {
         auto r = cellBounds (i);
-        if (r.getBottom() > getHeight() - 40) break;
+        if (! r.intersects (list)) continue;
         const bool current = n[i] == proc.getTrackId();
+        const bool audible = s.isAudible (n[i]);
         auto* t = s.getTrack (n[i]);
         if (current)
         {
@@ -366,22 +410,25 @@ void TracksPanel::paint (juce::Graphics& g)
             g.setColour (dim);
             g.drawRect (r, 1);
         }
-        const auto col = current ? ink : text;
-        g.setColour (col);
-        g.setFont (caps (17.0f));
-        g.drawText (n[i], r.withTrimmedLeft (10).withTrimmedRight (40).withHeight (r.getHeight() - 12), juce::Justification::centredLeft);
-        const bool synth = t != nullptr && t->patch.isNotEmpty() && lh::mod::Patch::fromJson (t->patch).active;
-        juce::String sub = t != nullptr && t->hasInstrument() ? t->firstInstrumentName() + (synth ? " + Synth" : "")
-                         : synth ? juce::String ("localHeart Synth") : u8 ("piano int\xc3\xa9gr\xc3\xa9");
-        g.setColour (col.withAlpha (current ? 0.75f : 0.6f));
-        g.setFont (font (10.5f));
-        g.drawText (sub, r.withTrimmedLeft (10).withTop (r.getBottom() - 15), juce::Justification::centredLeft);
-        g.setColour (col);
-        g.setFont (caps (17.0f));
-        g.drawText (juce::String (i + 1), r.withTrimmedRight (10), juce::Justification::centredRight);
+        const auto col = (current ? ink : text).withMultipliedAlpha (audible ? 1.0f : 0.45f);
+
+        // S et M : pleins quand ils sont actifs
+        auto pad = [&] (juce::Rectangle<int> b, const char* letter, bool on, juce::Colour c, bool over)
+        {
+            const auto line = current ? ink : text;
+            if (on) { g.setColour (current ? ink : c); g.fillRect (b); }
+            else if (over) { g.setColour (line.withAlpha (0.2f)); g.fillRect (b); }
+            g.setColour (on ? (current ? ink : c) : line.withAlpha (0.55f));
+            g.drawRect (b, 1);
+            g.setFont (caps (13.0f));
+            g.setColour (on ? (current ? c : ink) : line.withAlpha (0.85f));
+            g.drawText (letter, b, juce::Justification::centred);
+        };
+        pad (soloBounds (r), "S", s.isSolo (n[i]), warn, i == hoverRow && hoverZone == Zone::solo);
+        pad (muteBounds (r), "M", s.isMuted (n[i]), ledRed, i == hoverRow && hoverZone == Zone::mute);
 
         // qui est sur cette piste
-        int dx = r.getRight() - 34;
+        int dx = soloBounds (r).getX() - 10;
         for (auto& [uid, u] : s.getUsers())
         {
             if (! (uid == s.getMyId() ? current : u.track == n[i])) continue;
@@ -390,29 +437,134 @@ void TracksPanel::paint (juce::Graphics& g)
             g.fillRect (dx - 4, r.getCentreY() - 4, 7, 7);
             dx -= 11;
         }
+
+        const int textW = dx - r.getX() - 10;
+        g.setColour (col);
+        g.setFont (caps (17.0f));
+        g.drawText (n[i], r.getX() + 10, r.getY(), textW, r.getHeight() - 12, juce::Justification::centredLeft);
+        const bool synth = t != nullptr && t->patch.isNotEmpty() && lh::mod::Patch::fromJson (t->patch).active;
+        juce::String sub = t != nullptr && t->hasInstrument() ? t->firstInstrumentName() + (synth ? " + Synth" : "")
+                         : synth ? juce::String ("localHeart Synth") : u8 ("piano intégré");
+        g.setColour (col.withMultipliedAlpha (current ? 0.8f : 0.65f));
+        g.setFont (font (10.5f));
+        g.drawText (sub, r.getX() + 10, r.getBottom() - 15, textW, 15, juce::Justification::centredLeft);
     }
-    if (n.isEmpty())
+
+    // Petite barre quand la liste dépasse
+    if (n.size() * 40 > list.getHeight())
     {
-        g.setColour (dim);
-        g.setFont (font (11.0f));
-        g.drawFittedText ("Aucune piste pour l'instant.", getLocalBounds().withTrimmedBottom (40), juce::Justification::centredTop, 2);
+        const float total = (float) n.size() * 40.0f, h = (float) list.getHeight();
+        g.setColour (text.withAlpha (0.5f));
+        g.fillRect ((float) getWidth() - 2.0f, (float) list.getY() + h * (float) scroll / total, 2.0f, h * h / total);
     }
+}
+
+juce::String TracksPanel::getTooltip()
+{
+    int row = -1;
+    switch (zoneAt (getMouseXYRelative(), row))
+    {
+        case Zone::solo: return u8 ("Solo : n'entendre que cette piste (Maj + clic pour en ajouter une)");
+        case Zone::mute: return u8 ("Muet : couper cette piste, chez toi seulement");
+        case Zone::row:  return u8 ("Clic : ouvrir. Glisser dans FL : ses notes en MIDI. Clic droit : plus d'options");
+        case Zone::none: break;
+    }
+    return {};
 }
 
 void TracksPanel::mouseMove (const juce::MouseEvent& e)
 {
-    const int c = cellAt (e.getPosition());
-    if (c != hoverRow) { hoverRow = c; repaint(); }
+    int c = -1;
+    const auto z = zoneAt (e.getPosition(), c);
+    if (c != hoverRow || z != hoverZone) { hoverRow = c; hoverZone = z; repaint(); }
     setMouseCursor (c >= 0 ? juce::MouseCursor::PointingHandCursor : juce::MouseCursor::NormalCursor);
 }
 
-void TracksPanel::mouseExit (const juce::MouseEvent&) { hoverRow = -1; repaint(); }
+void TracksPanel::mouseExit (const juce::MouseEvent&) { hoverRow = -1; hoverZone = Zone::none; repaint(); }
+
+void TracksPanel::mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails& w)
+{
+    scroll = juce::jlimit (0, juce::jmax (0, names().size() * 40 - listArea().getHeight()), scroll - juce::roundToInt (w.deltaY * 200.0f));
+    repaint();
+}
 
 void TracksPanel::mouseDown (const juce::MouseEvent& e)
 {
-    auto n = names();
-    const int c = cellAt (e.getPosition());
-    if (c >= 0) proc.openTrack (n[c]);
+    int row = -1;
+    const auto z = zoneAt (e.getPosition(), row);
+    pressed.clear();
+    dragged = false;
+    if (row < 0) return;
+    const auto name = names()[row];
+    auto& s = proc.getSession();
+    if (e.mods.isPopupMenu()) showMenu (name);
+    else if (z == Zone::solo) s.toggleSolo (name, ! (e.mods.isShiftDown() || e.mods.isCommandDown()));
+    else if (z == Zone::mute) s.setMuted (name, ! s.isMuted (name));
+    else pressed = name;
+}
+
+void TracksPanel::mouseDrag (const juce::MouseEvent& e)
+{
+    if (pressed.isEmpty() || dragged || e.getDistanceFromDragStart() < 8) return;
+    dragged = true;
+    auto* t = proc.getSession().getTrack (pressed);
+    if (t == nullptr || t->notes.empty()) return;
+    auto file = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("localHeart")
+                    .getChildFile (juce::File::createLegalFileName (pressed) + ".mid");
+    if (lh::exportMidiFile (file, { *t }))
+        juce::DragAndDropContainer::performExternalDragDropOfFiles ({ file.getFullPathName() }, false, this);
+}
+
+void TracksPanel::mouseUp (const juce::MouseEvent&)
+{
+    if (pressed.isNotEmpty() && ! dragged) proc.openTrack (pressed);
+    pressed.clear();
+}
+
+void TracksPanel::showMenu (const juce::String& track)
+{
+    auto& s = proc.getSession();
+    juce::PopupMenu m;
+    m.addSectionHeader (track);
+    m.addItem (1, "Solo", true, s.isSolo (track));
+    m.addItem (2, "Muet", true, s.isMuted (track));
+    m.addItem (3, u8 ("Tout jouer"), s.anySolo() || ! s.getMuted().empty());
+    m.addSeparator();
+    m.addItem (4, u8 ("Exporter toutes les pistes en MIDI…"));
+    m.addSeparator();
+    m.addItem (5, u8 ("Supprimer la piste (pour tout le monde)…"));
+    juce::Component::SafePointer<TracksPanel> safe (this);
+    m.showMenuAsync (juce::PopupMenu::Options(), [safe, track] (int r)
+    {
+        if (safe == nullptr) return;
+        auto& se = safe->proc.getSession();
+        if (r == 1) se.toggleSolo (track, true);
+        else if (r == 2) se.setMuted (track, ! se.isMuted (track));
+        else if (r == 3) se.playAll();
+        else if (r == 4) safe->exportAll();
+        else if (r == 5)
+            juce::AlertWindow::showOkCancelBox (juce::MessageBoxIconType::WarningIcon, "Supprimer " + track + " ?",
+                                                u8 ("Ses notes et ses plugins disparaissent pour toute la room. C'est définitif."), "Supprimer", "Annuler", nullptr,
+                                                juce::ModalCallbackFunction::create ([safe, track] (int ok) { if (ok == 1 && safe != nullptr) safe->proc.getSession().deleteTrack (track); }));
+    });
+}
+
+void TracksPanel::exportAll()
+{
+    chooser = std::make_unique<juce::FileChooser> (u8 ("Exporter toutes les pistes"),
+                                                   juce::File::getSpecialLocation (juce::File::userDesktopDirectory).getChildFile ("localHeart.mid"), "*.mid");
+    juce::Component::SafePointer<TracksPanel> safe (this);
+    chooser->launchAsync (juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles | juce::FileBrowserComponent::warnAboutOverwriting,
+                          [safe] (const juce::FileChooser& fc)
+    {
+        const auto f = fc.getResult();
+        if (safe == nullptr || f == juce::File()) return;
+        std::vector<lh::Track> all;
+        for (auto& n : safe->names())
+            if (auto* t = safe->proc.getSession().getTrack (n); t != nullptr && ! t->notes.empty()) all.push_back (*t);
+        if (! lh::exportMidiFile (f.withFileExtension ("mid"), all))
+            juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "localHeart", u8 ("Impossible d'écrire ce fichier."));
+    });
 }
 
 //==============================================================================

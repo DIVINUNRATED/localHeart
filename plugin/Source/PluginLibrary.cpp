@@ -247,6 +247,10 @@ juce::var PluginLibrary::describe (const juce::PluginDescription& d)
 
 bool PluginLibrary::findMatch (const juce::var& desc, juce::PluginDescription& out) const
 {
+    // Tests : faire comme si cet ordinateur n'avait aucun plugin
+    static const bool none = juce::SystemStats::getEnvironmentVariable ("LOCALHEART_NO_PLUGINS", {}) == "1";
+    if (none) return false;
+
     auto name = desc.getProperty ("name", "").toString();
     auto maker = desc.getProperty ("manufacturer", "").toString();
     auto format = desc.getProperty ("format", "").toString();

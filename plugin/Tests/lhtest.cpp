@@ -12,6 +12,7 @@
 #include "../Source/MidiImport.h"
 #include "../Source/PluginEditor.h"
 #include "ControlTest.h"
+#include "MixTest.h"
 
 #if JUCE_MAC
  #include <CoreFoundation/CoreFoundation.h>
@@ -45,11 +46,12 @@ juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter();
 struct TestPlayHead : juce::AudioPlayHead
 {
     std::atomic<double> ppq { 0.0 };
+    std::atomic<bool> playing { true };
     double wrap = 0.0;   // > 0 : simule FL qui reboucle son pattern (ex. 4 temps)
     juce::Optional<PositionInfo> getPosition() const override
     {
         PositionInfo p;
-        p.setIsPlaying (true);
+        p.setIsPlaying (playing.load());
         p.setBpm (120.0);
         p.setPpqPosition (wrap > 0.0 ? std::fmod (ppq.load(), wrap) : ppq.load());
         p.setTimeSignature (TimeSignature { 4, 4 });
@@ -99,6 +101,9 @@ int main (int argc, char** argv)
     if (args.contains ("--register-dls"))
         return registerDls();
 
+    if (args.contains ("--mix-test"))
+        return mixtest::run ([] { pumpMessages(); });
+
     auto stateFile = juce::File (arg (args, "--state"));
     auto outFile = juce::File (arg (args, "--out"));
     const double seconds = arg (args, "--seconds", "10").getDoubleValue();
@@ -134,6 +139,38 @@ int main (int argc, char** argv)
         if (auto* lhp = dynamic_cast<LocalHeartProcessor*> (proc.get()))
             lhp->setPatch (lh::mod::Patch::makeDefault());
 
+    // Option : mettre un vrai plugin sur la piste, pris dans la liste des plugins connus  (--instrument DLSMusicDevice)
+    if (const auto wantedPlugin = arg (args, "--instrument"); wantedPlugin.isNotEmpty())
+    {
+        auto& lhp = dynamic_cast<LocalHeartProcessor&> (*proc);
+        bool found = false;
+        for (auto& d : lhp.getLibrary().getTypes())
+            if (! found && d.isInstrument && d.name.containsIgnoreCase (wantedPlugin))
+            {
+                found = true;
+                auto t = lhp.getTrack();
+                t.slots[0].used = true;
+                t.slots[0].plugin = lh::PluginLibrary::describe (d);
+                lhp.getSession().publishTrack (t);
+            }
+        std::cout << "instrument=" << (found ? "ok" : "absent") << std::endl;
+        if (! found) return 3;
+    }
+
+    // Scénario : actions à des moments précis  (--do "3 play" --do "6 hit 72" --do "8 lock"…)
+    struct Step { double at; juce::StringArray cmd; };
+    std::vector<Step> steps;
+    for (int i = 0; i + 1 < args.size(); ++i)
+        if (args[i] == "--do")
+        {
+            auto t = juce::StringArray::fromTokens (args[i + 1], " ", {});
+            const double at = t[0].getDoubleValue();
+            t.remove (0);
+            steps.push_back ({ at, t });
+        }
+    if (args.contains ("--stopped")) head.playing = false;
+    std::vector<double> perSecond;              // niveau max, demi-seconde par demi-seconde
+
     std::atomic<bool> run { true };
     std::atomic<double> maxRms { 0.0 }, sumRms { 0.0 };
     std::atomic<int> blocks { 0 }, loudBlocks { 0 };
@@ -147,11 +184,14 @@ int main (int argc, char** argv)
             buf.clear();
             midi.clear();
             proc->processBlock (buf, midi);
-            head.ppq = head.ppq.load() + 512.0 / 48000.0 * 2.0; // 120 BPM = 2 temps/s
+            if (head.playing.load()) head.ppq = head.ppq.load() + 512.0 / 48000.0 * 2.0; // 120 BPM = 2 temps/s
             const double rms = 0.5 * (buf.getRMSLevel (0, 0, 512) + buf.getRMSLevel (1, 0, 512));
             if (rms > maxRms) maxRms = rms;
             if (rms > 1.0e-4) ++loudBlocks;
             sumRms = sumRms + rms;
+            const size_t slot = (size_t) (blocks.load() * 512 / 24000);
+            if (perSecond.size() <= slot) perSecond.resize (slot + 1, 0.0);
+            perSecond[slot] = juce::jmax (perSecond[slot], rms);
             ++blocks;
             next += std::chrono::microseconds (10667);
             std::this_thread::sleep_until (next);
@@ -186,6 +226,36 @@ int main (int argc, char** argv)
             }
             else std::cout << "midi : " << err << std::endl;
         }
+        for (auto& st : steps)
+        {
+            if (st.at < 0.0 || juce::Time::getMillisecondCounterHiRes() - t0 < st.at * 1000.0) continue;
+            st.at = -1.0;
+            auto& lhp = dynamic_cast<LocalHeartProcessor&> (*proc);
+            const auto c = st.cmd[0];
+            if (c == "play") { head.ppq = 0.0; head.playing = true; }
+            else if (c == "stop") head.playing = false;
+            else if (c == "hit") lhp.auditionNote (st.cmd[1].getIntValue());
+            else if (c == "lock") lhp.getSession().lockIn();
+            else if (c == "share") lhp.getSession().unlock (true);
+            else if (c == "discard") lhp.getSession().unlock (false);
+            else if (c == "open") lhp.openTrack (st.cmd[1]);
+            else if (c == "del") lhp.deleteNote (st.cmd[1]);
+            else if (c == "note")
+            {
+                lh::Note n;
+                n.id = "t" + st.cmd[1];
+                n.pitch = st.cmd[1].getIntValue();
+                n.start = 1.5;
+                n.len = 0.5;
+                lhp.setNote (n);
+            }
+            else if (c == "dump")
+            {
+                juce::MemoryBlock m;
+                proc->getStateInformation (m);
+                juce::File (st.cmd[1]).replaceWithData (m.getData(), m.getSize());
+            }
+        }
         if (addPitch >= 0 && ! added && juce::Time::getMillisecondCounterHiRes() - t0 > addAt * 1000.0)
         {
             added = true;
@@ -205,6 +275,7 @@ int main (int argc, char** argv)
     audio.join();
 
     // Option : capture de l'interface  (--snapshot fichier.png)
+    if (args.contains ("--solo")) dynamic_cast<LocalHeartProcessor&> (*proc).getSession().toggleSolo (arg (args, "--solo"), true);
     auto snapPath = arg (args, "--snapshot");
     if (snapPath.isNotEmpty())
     {
@@ -212,6 +283,7 @@ int main (int argc, char** argv)
         if (args.contains ("--sound-page"))
             for (auto* c : ed->getChildren())
                 if (auto* page = dynamic_cast<SoundDesignPage*> (c)) { page->setVisible (true); page->open(); }
+        if (args.contains ("--width")) ed->setSize (arg (args, "--width").getIntValue(), arg (args, "--height", "800").getIntValue());
         for (int i = 0; i < 20; ++i) pumpMessages();
         auto img = ed->createComponentSnapshot (ed->getLocalBounds(), true, 1.0f);
         juce::File f (snapPath);
@@ -227,6 +299,9 @@ int main (int argc, char** argv)
 
     if (auto* lhp = dynamic_cast<LocalHeartProcessor*> (proc.get()))
         std::cout << "bibliotheque_midi=" << lhp->getSession().getMidiLibrary().size() << std::endl;
+    std::cout << "niveaux=";
+    for (double v : perSecond) std::cout << juce::String (v, 4) << " ";
+    std::cout << std::endl;
     std::cout << "blocs=" << blocks.load() << " blocs_avec_son=" << loudBlocks.load()
               << " rms_max=" << maxRms.load() << std::endl;
 

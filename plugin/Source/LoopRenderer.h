@@ -1,6 +1,7 @@
 #pragma once
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <functional>
+#include <map>
 #include <thread>
 #include "NoteSequencer.h"
 #include "PluginLibrary.h"
@@ -15,8 +16,8 @@ namespace lh
 class LoopRenderer
 {
 public:
-    struct Request { juce::String forUser; double bpm = 120.0, sampleRate = 48000.0; };
-    struct SlotSpec { juce::PluginDescription desc; juce::MemoryBlock state; bool instrument = false; };
+    struct Request { juce::String forUser; double bpm = 120.0, sampleRate = 48000.0; juce::var priv; };
+    struct SlotSpec { juce::PluginDescription desc; juce::MemoryBlock state; bool instrument = false; std::map<int, float> params; };
     using Done = std::function<void (const Request&, juce::AudioBuffer<float>&, double loopBeats, const juce::String& error)>;
 
     explicit LoopRenderer (PluginLibrary& lib);

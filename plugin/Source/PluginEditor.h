@@ -31,6 +31,7 @@ private:
     void paintRackContent (juce::Graphics&);
     void showServerSettings();
     void showCustomize();
+    void toggleLock();
     void paintBrand (juce::Graphics&, juce::Rectangle<int>);
     void paintUsers (juce::Graphics&, juce::Rectangle<int>);
     void setTool (SharedPianoRoll::Tool);
@@ -48,8 +49,8 @@ private:
 
     // En-tête
     juce::TextEditor codeEdit, nameEdit, bpmEdit, trackEdit;
-    juce::Label codeLbl, orLbl, nameLbl, bpmLbl, statusLbl, trackStatusLbl, scanLbl, rackTitle;
-    juce::TextButton createBtn, joinBtn, leaveBtn, copyBtn, settingsBtn, customizeBtn;
+    juce::Label codeLbl, orLbl, modeLbl, nameLbl, bpmLbl, statusLbl, trackStatusLbl, scanLbl, rackTitle;
+    juce::TextButton createBtn, joinBtn, leaveBtn, copyBtn, settingsBtn, customizeBtn, liveBtn, lockBtn;
 
     // Barre de piste
     juce::Label trackLbl, loopLbl, gridLbl;

@@ -61,6 +61,10 @@ bool LoopRenderer::start (const Request& req, const std::vector<SlotSpec>& slots
         }
         if (s.state.getSize() > 0)
             inst->setStateInformation (s.state.getData(), (int) s.state.getSize());
+        auto params = inst->getParameters();
+        for (auto& [p, v] : s.params)
+            if (juce::isPositiveAndBelow (p, params.size()))
+                params[p]->setValue (v);
         inst->setNonRealtime (true);
         inst->prepareToPlay (req.sampleRate, blockSize);
         instances->push_back (std::move (inst));

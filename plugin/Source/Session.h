@@ -3,7 +3,9 @@
 #include <array>
 #include <map>
 #include <mutex>
+#include <set>
 #include "WebSocketClient.h"
+#include "OpQueue.h"
 
 namespace lh
 {
@@ -47,6 +49,8 @@ struct Track
     std::array<Slot, kNumSlots> slots;
     juce::String patch;            // patch du rack modulaire (JSON), vide = pas de patch
 
+    /** Quelque chose à entendre ou à garder (sinon la piste n'est ni listée, ni jouée) */
+    bool hasContent() const        { if (! notes.empty() || patch.isNotEmpty()) return true; for (auto& s : slots) if (s.used) return true; return false; }
     bool hasInstrument() const     { for (auto& s : slots) if (s.isInstrument()) return true; return false; }
     juce::String firstInstrumentName() const { for (auto& s : slots) if (s.isInstrument()) return s.pluginName(); return {}; }
     /** Emplacement pour un nouveau plugin : après le dernier utilisé (l'ordre des effets compte) */
@@ -77,6 +81,7 @@ struct User
     juce::String id, name, focus, track;
     juce::Colour colour;
     bool hasCursor = false;
+    bool live = false, locked = false;     // écoute en direct / Lock in
     double cursorBeat = 0.0, cursorPitch = 0.0;
 };
 
@@ -98,10 +103,25 @@ public:
     virtual ~TrackListener() = default;
     virtual juce::String getTrackId() const = 0;
     virtual void trackChanged (const Change&) = 0;
-    virtual void renderJob (const juce::String& forUser, double bpm, double sampleRate) = 0;
+    virtual void renderJob (const juce::String& forUser, double bpm, double sampleRate, const juce::var& priv) = 0;
     virtual void renderData (const juce::var& header, const char* pcm, size_t bytes) = 0;
     virtual void rendererInfo (const juce::String& userId, const juce::String& userName) = 0;
     virtual void sessionOnline() = 0; // (re)connexion : renvoyer l'état "avail" etc.
+    virtual void flushOutgoing() = 0;           // envoyer tout de suite les réglages en attente
+    virtual void captureStates (Track&) = 0;    // écrire l'état complet des plugins dans la piste
+};
+
+// Une instance de localHeart (un plugin posé dans FL). Plusieurs instances partagent la même session.
+class InstanceListener
+{
+public:
+    virtual ~InstanceListener() = default;
+    virtual juce::String getTrackId() const = 0;                      // piste ouverte
+    virtual void tracksChanged() = 0;                                 // pistes, solo ou mute changés
+    virtual void trackRemoved (const juce::String& id, const juce::String& renamedTo) = 0;
+    virtual void liveEvents (const juce::String& from, const juce::var& msg) = 0;
+    virtual void liveTransport (const juce::String& from, bool on, double ppq, double bpm) = 0;
+    virtual void liveAudio (const juce::var& header, const char* data, size_t bytes) = 0;
 };
 
 //==============================================================================
@@ -154,11 +174,55 @@ public:
     void addListener (TrackListener*);
     void removeListener (TrackListener*);
 
+    void addInstance (InstanceListener*);
+    void removeInstance (InstanceListener*);
+    /** Première instance : elle fait jouer toutes les pistes qui ne sont ouvertes dans aucune autre. */
+    bool isMainInstance (const InstanceListener* i) const   { return ! instances.isEmpty() && instances.getFirst() == i; }
+    /** L'instance qui fait jouer cette piste (une seule, sinon on l'entendrait en double). */
+    InstanceListener* instanceFor (const juce::String& trackId) const;
+
+    /** Une instance a changé de piste ouverte. */
+    void trackOpened()                                      { notifyInstances(); }
+
+    //== Solo / mute : chacun les siens ===========================================
+    bool isAudible (const juce::String& trackId) const;
+    bool isSolo (const juce::String& t) const               { return soloed.count (t) > 0; }
+    bool isMuted (const juce::String& t) const              { return muted.count (t) > 0; }
+    bool anySolo() const                                    { return ! soloed.empty(); }
+    const std::set<juce::String>& getMuted() const          { return muted; }
+    /** exclusive : seule cette piste s'entend (re-cliquer remet tout) */
+    void toggleSolo (const juce::String& t, bool exclusive);
+    void setMuted (const juce::String& t, bool on);
+    void playAll();
+
+    /** Supprime une piste pour toute la room. 'renamedTo' : elle a seulement changé de nom. */
+    void deleteTrack (const juce::String& id, const juce::String& renamedTo = {});
+
+    //== Écoute en direct =========================================================
+    bool isLive() const                                     { return live; }
+    void setLive (bool);
+    /** Quelqu'un écoute-t-il en direct ? (sinon, rien à envoyer) */
+    bool someoneListening() const;
+    /** Quelqu'un qui écoute n'a pas les plugins de cette piste ? */
+    bool someoneNeedsAudio (const juce::String& trackId) const;
+    void sendLive (const juce::var& msg);
+
+    //== Lock in : chacun de son côté =============================================
+    bool isLocked() const                                   { return locked; }
+    /** Mes modifs restent chez moi, celles des autres attendent. */
+    void lockIn();
+    /** Retour dans la room. share : mes modifs partent chez les autres ; sinon elles sont jetées. */
+    void unlock (bool share);
+    int getLockedChanges() const                            { return lockOut.size(); }
+    int getWaitingChanges() const                           { return lockIn_.size(); }
+    /** Version partagée d'une piste pendant le Lock in */
+    Track* getSharedTrack (const juce::String& id);
+
     /** Applique une opération localement puis l'envoie aux autres. */
     void submit (const juce::var& op);
 
     /** Publie une piste complète (ex: projet rechargé, ou piste renommée). */
-    void publishTrack (const Track& t);
+    void publishTrack (const Track& t, bool notify = true);
 
     void setPresence (const juce::String& focus, const juce::String& track,
                       bool hasCursor, double beat, double pitch);
@@ -180,6 +244,13 @@ private:
     void handleBinary (const juce::MemoryBlock& data);
     void handleWelcome (const juce::var& msg);
     void applyOp (const juce::var& op, bool local);
+    /** Applique une modif de piste. false : rien à signaler. */
+    static bool applyToTracks (std::map<juce::String, Track>&, const juce::var& op, Change&);
+    void removeLocally (const juce::String& id, const juce::String& renamedTo);
+    void sendOp (const juce::var& op);
+    void sendMode();
+    void clearLock();
+    void notifyInstances();
     void notifyTrack (const juce::String& trackId, const Change& c);
     void startConnection();
     static juce::String keyFor (const juce::var& op);
@@ -199,6 +270,13 @@ private:
     std::map<juce::String, User> users;
     std::map<juce::String, Track> tracks;
     juce::Array<TrackListener*> listeners;
+    juce::Array<InstanceListener*> instances;
+    std::set<juce::String> soloed, muted;
+    std::map<juce::String, std::set<juce::String>> needs;   // piste -> participants sans ses plugins
+
+    bool live = false, locked = false, lockResync = false;
+    OpQueue lockOut, lockIn_;                  // mes modifs / celles des autres, en attente
+    std::map<juce::String, Track> lockShared;  // la room telle que les autres la voient
 
     std::map<juce::String, int> pending; // clé -> dernier seq local non confirmé
     int seq = 0;

@@ -3,13 +3,11 @@
 #include <juce_gui_basics/juce_gui_basics.h>
 #include "Session.h"
 #include "PluginLibrary.h"
-#include "NoteSequencer.h"
-#include "LoopRenderer.h"
-#include "BuiltinSynth.h"
-#include "Modular.h"
+#include "TrackEngine.h"
 
 class LocalHeartProcessor : public juce::AudioProcessor,
-                            public lh::TrackListener,
+                            public lh::InstanceListener,
+                            private lh::EngineHost,
                             public juce::ChangeBroadcaster,
                             private juce::Timer
 {
@@ -42,19 +40,22 @@ public:
     void getStateInformation (juce::MemoryBlock&) override;
     void setStateInformation (const void*, int) override;
 
-    //== lh::TrackListener =======================================================
+    //== lh::InstanceListener ====================================================
     juce::String getTrackId() const override { return trackId; }
-    void trackChanged (const lh::Change&) override;
-    void renderJob (const juce::String& forUser, double bpm, double sampleRate) override;
-    void renderData (const juce::var& header, const char* pcm, size_t bytes) override;
-    void rendererInfo (const juce::String& userId, const juce::String& userName) override;
-    void sessionOnline() override;
+    void tracksChanged() override;
+    void trackRemoved (const juce::String& id, const juce::String& renamedTo) override;
+    void liveEvents (const juce::String& from, const juce::var& msg) override;
+    void liveTransport (const juce::String& from, bool on, double ppq, double bpm) override;
+    void liveAudio (const juce::var& header, const char* data, size_t bytes) override;
 
     //== Pour l'interface =========================================================
+    // Tout ce qui suit concerne la piste ouverte, sauf mention contraire.
     lh::Session& getSession()          { return *session; }
     lh::PluginLibrary& getLibrary()    { return *library; }
     lh::Track& getTrack()              { return session->ensureTrack (trackId); }
+    lh::TrackEngine& open()            { return *current; }
 
+    /** Renomme la piste ouverte (si ce nom existe déjà, on passe sur cette piste). */
     void setTrackId (const juce::String& newId);
     /** Passe sur une piste : existante (on la rejoint) ou nouvelle (vide). */
     void openTrack (const juce::String& name);
@@ -66,9 +67,9 @@ public:
 
     /** Zone de boucle locale (sélection dans la règle). Chacun a la sienne : ça ne gêne pas l'autre. */
     void setRegion (double startBeat, double lengthBeats, bool enabled);
-    bool isRegionOn() const        { return regionOn.load(); }
-    double getRegionStart() const  { return regionStart.load(); }
-    double getRegionLength() const { return regionLen.load(); }
+    bool isRegionOn() const        { return regionOn; }
+    double getRegionStart() const  { return regionStart; }
+    double getRegionLength() const { return regionLen; }
     /** Position de lecture affichée (en temps dans le motif), selon la boucle. */
     double getDisplayBeat() const;
 
@@ -76,127 +77,104 @@ public:
     void insertNotes (const std::vector<lh::Note>&, double offsetBeats, double sourceBeats);
 
     /** Rack modulaire (sound design) de la piste. Remplace le piano intégré quand il est actif. */
-    lh::mod::Patch getPatch();
-    void setPatch (const lh::mod::Patch&);
-    lh::mod::Engine& getModular()            { return modular; }
+    lh::mod::Patch getPatch()                { return open().getPatch(); }
+    void setPatch (const lh::mod::Patch& p)  { open().setPatch (p); }
+    lh::mod::Engine& getModular()            { return open().modular; }
     bool hasPatch()                          { return getTrack().patch.isNotEmpty(); }
-    /** Le synthé localHeart joue-t-il sur cette piste ? (pas de plugin instrument + patch actif) */
-    bool isSynthActive();
+    /** Le synthé localHeart joue-t-il sur cette piste ? */
+    bool isSynthActive()                     { return open().isSynthActive(); }
     /** Choisir le synthé (preset) ou le piano intégré comme instrument, sans passer par le Sound Design */
-    void useSynthPreset (int presetIndex);
-    void useBuiltinPiano();
+    void useSynthPreset (int presetIndex)    { open().useSynthPreset (presetIndex); }
+    void useBuiltinPiano()                   { open().useBuiltinPiano(); }
 
     /** Fait entendre une note tout de suite (quand on la pose ou qu'on clique sur le clavier). */
     void auditionNote (int pitch, int velocity = 100, float pan = 0.0f, float fine = 0.0f, float rel = 0.5f);
-    int getAuditionPitch() const             { return auditionPitch.load(); }
+    int getAuditionPitch() const             { return auditionPitch; }
 
-    void loadPlugin (int slot, const juce::PluginDescription&);
-    /** Ajoute un plugin à la fin du rack (instrument ou effet selon le plugin) */
-    void addPlugin (const juce::PluginDescription&);
-    void removePlugin (int slot);
-    void openPluginWindow (int slot);
-    void pushFullState (int slot);
+    void loadPlugin (int slot, const juce::PluginDescription& d)  { open().loadPlugin (slot, d); }
+    void addPlugin (const juce::PluginDescription& d)             { open().addPlugin (d); }
+    void removePlugin (int slot)                                  { open().removePlugin (slot); }
+    void openPluginWindow (int slot)                              { open().openPluginWindow (slot); }
 
-    enum class SlotStatus { empty, local, missing };
-    SlotStatus getSlotStatus (int slot) const;
-    bool isUsingRemoteAudio() const          { return useRemote.load(); }
-    bool hasRemoteAudio() const              { return remoteLoop.load() != nullptr; }
-    juce::String getRendererName() const     { return rendererName; }
-    juce::String getRenderStatus() const     { return renderStatus; }
+    using SlotStatus = lh::TrackEngine::SlotStatus;
+    SlotStatus getSlotStatus (int slot) const { return current->getSlotStatus (slot); }
+    bool isUsingRemoteAudio() const          { return current->useRemote.load(); }
+    bool hasRemoteAudio() const              { return current->hasRemoteAudio(); }
+    juce::String getRendererName() const     { return current->rendererName; }
+    juce::String getRenderStatus() const     { return current->renderStatus; }
 
     bool isPlaying() const                   { return playingNow.load(); }
     double getPpq() const                    { return ppqNow.load(); }
     double getBpm() const                    { return bpmNow.load(); }
+    /** Écoute en direct : nom de celui dont on suit la lecture (vide sinon) */
+    juce::String getFollowedName() const     { return followOn.load() && playingNow.load() && ! localPlaying.load() ? session->nameFor (followFrom) : juce::String(); }
+    int getNumEngines() const                { return (int) engines.size(); }
 
 private:
-    struct ParamWatcher;
-    struct LiveSlot
-    {
-        std::unique_ptr<juce::AudioPluginInstance> instance;
-        std::unique_ptr<ParamWatcher> watcher;
-        std::unique_ptr<juce::DocumentWindow> window;
-        bool missing = false;
-        bool instrument = false;
-    };
-
-    struct RemoteLoop
-    {
-        juce::AudioBuffer<float> audio;
-        double loopBeats = 16.0, bpm = 120.0;
-    };
+    //== lh::EngineHost
+    double engineSampleRate() const override { return currentSampleRate; }
+    int engineBlockSize() const override     { return currentBlockSize; }
+    double engineBpm() const override        { return bpmNow.load(); }
+    bool engineRegion (double& start, double& length) const override;
+    bool enginePlays (const juce::String& id) const override;
+    bool isOpenEngine (const lh::TrackEngine& e) const override { return &e == current; }
+    void engineChanged (lh::TrackEngine& e) override            { if (&e == current) sendChangeMessage(); }
 
     void timerCallback() override;
-    void rebuildAll();
-    void rebuildSlot (int slot);
-    void rebuildNotes();
-    void updateAvailability (bool forceRequest = false);
-    void installInstance (int slot, std::unique_ptr<juce::AudioPluginInstance>, bool instrument);
-    void clearSlot (int slot);
-    void hostedParamChanged (int slot, int paramIndex, float value);
-    void applyRemoteParam (int slot, int paramIndex, float value);
-    void startPendingRender();
-    juce::String stateOf (int slot) const;
-    void playRemote (juce::AudioBuffer<float>&, int numSamples, bool playing, double ppq, double bpm);
+    /** Crée / enlève les moteurs pour que chaque piste de la room en ait un (et un seul dans ce FL). */
+    void syncEngines();
+    lh::TrackEngine* findEngine (const juce::String& id) const;
+    void sendMidiLive();
+    void sendTransportLive();
 
     juce::SharedResourcePointer<lh::Session> session;
     juce::SharedResourcePointer<lh::PluginLibrary> library;
 
     juce::String trackId;
-    std::array<LiveSlot, lh::kNumSlots> live;
-    juce::CriticalSection chainLock;
+    std::vector<std::unique_ptr<lh::TrackEngine>> engines;
+    lh::TrackEngine* current = nullptr;
+    bool syncing = false;
 
-    // Notes pour le thread audio (pointeur atomique + copies gardées en vie)
-    std::atomic<lh::NoteSnapshot*> audioNotes { nullptr };
-    std::vector<std::shared_ptr<lh::NoteSnapshot>> noteKeep;
+    // Liste lue par le thread audio
+    juce::SpinLock engineLock;
+    std::vector<lh::TrackEngine*> audioEngines;
+    lh::TrackEngine* audioCurrent = nullptr;
 
-    // Boucle reçue d'un autre participant (plugins manquants)
-    std::atomic<RemoteLoop*> remoteLoop { nullptr };
-    std::vector<std::shared_ptr<RemoteLoop>> remoteKeep;
-    std::atomic<bool> useRemote { false }, needAvailRefresh { false };
-    std::atomic<bool> regionOn { false };
-    std::atomic<float> chVolA { 1.0f }, chPanA { 0.0f };
-    float mixL = 1.0f, mixR = 1.0f;
-    void applyChannelMix (juce::AudioBuffer<float>&, int numSamples);
-    std::atomic<double> regionStart { 0.0 }, regionLen { 4.0 };
-    double requestedBpm = 0.0;
-    juce::String rendererName, renderStatus;
+    bool regionOn = false;
+    double regionStart = 0.0, regionLen = 4.0;
 
-    // Rendu pour les autres
-    lh::LoopRenderer renderer;
-    std::map<juce::String, lh::LoopRenderer::Request> pendingJobs;
-    int renderCountdown = -1;
+    int auditionPitch = -1;
+    juce::uint32 auditionEnd = 0;
 
-    // Paramètres modifiés dans l'interface d'un plugin hébergé, à envoyer
-    juce::CriticalSection paramLock;
-    std::map<std::pair<int, int>, float> paramOut;
-    bool applyingRemote = false;
+    // Écoute en direct : notes du clavier / de FL à envoyer (thread audio -> thread message)
+    struct MidiOut { double ms; bool on; int pitch, vel; };
+    juce::AbstractFifo midiOutFifo { 1024 };
+    std::array<MidiOut, 1024> midiOut {};
+    std::atomic<bool> wantMidiOut { false };
+    bool sentPlaying = false;
+    juce::uint32 sentPlayMs = 0;
+    double sentPpq = 0.0;
+    struct Clock { double offset = 0.0; bool set = false; };
+    std::map<juce::String, Clock> clocks;             // décalage d'horloge avec chacun
+    std::map<juce::String, std::set<std::pair<juce::String, int>>> held;   // notes tenues à distance
 
-    // Notes jouées à la souris (thread message -> thread audio)
-    struct AudEv { bool on = false; int pitch = 0; int vel = 0; float pan = 0.0f, fine = 0.0f; };
-    juce::AbstractFifo audFifo { 256 };
-    std::array<AudEv, 256> audBuf {};
-    struct PendingOff { juce::uint32 at; int key, pitch, vel; };   // key : touche affichée, pitch : note jouée
-    std::vector<PendingOff> pendingOffs;
-    std::atomic<int> auditionPitch { -1 };
-    void pushAudition (const AudEv&);
-
-    // Rack modulaire
-    lh::mod::Engine modular;
-    juce::String patchToSend;
-    juce::uint32 lastPatchSend = 0;
-    void applyPatchToEngine();
-    void flushPatch();
-    bool modularPrepared = false;
-    std::atomic<bool> needPatchRebuild { false };
+    // Écoute en direct : on suit la lecture de l'autre quand FL est à l'arrêt ici
+    juce::String followFrom;
+    juce::uint32 followMs = 0;
+    std::atomic<bool> followOn { false }, localPlaying { false };
+    std::atomic<double> followPpq { 0.0 }, followBpm { 120.0 };
+    std::atomic<int> followSeq { 0 };
+    int followSeen = 0;
+    double followPos = 0.0;
+    struct FollowHead final : juce::AudioPlayHead
+    {
+        double ppq = 0.0, bpm = 120.0, sr = 48000.0;
+        juce::Optional<PositionInfo> getPosition() const override;
+    } followHead;
 
     // Thread audio
-    lh::BuiltinSynth builtin;
-    std::atomic<bool> anyInstrument { false };
-    juce::AudioBuffer<float> instWork;
-    juce::MidiBuffer midiCopy;
-    lh::NoteSequencer sequencer;
-    juce::MidiBuffer genMidi, emptyMidi;
-    juce::AudioBuffer<float> work;
+    lh::TrackEngine::Scratch scratch;
+    juce::MidiBuffer noMidi;
     double currentSampleRate = 48000.0;
     int currentBlockSize = 512;
     std::atomic<bool> playingNow { false };

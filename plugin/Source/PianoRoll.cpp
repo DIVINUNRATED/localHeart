@@ -94,7 +94,7 @@ void SharedPianoRoll::animate()
     std::map<juce::String, juce::Rectangle<int>> now;
     for (auto& [id, u] : s.getUsers())
     {
-        if (id == s.getMyId() || ! u.hasCursor || u.track != proc.getTrackId()) continue;
+        if (id == s.getMyId() || ! u.hasCursor || s.isLocked() || u.track != proc.getTrackId()) continue;
         const int cx = (int) beatToX (u.cursorBeat), cy = (int) ((127.0 - u.cursorPitch) * rowH);
         now[id] = { cx - 4, cy - 4, 170, 44 };
     }
@@ -531,7 +531,7 @@ void SharedPianoRoll::paint (juce::Graphics& g)
     // Souris des autres
     for (auto& [id, u] : session.getUsers())
     {
-        if (id == session.getMyId() || ! u.hasCursor || u.track != proc.getTrackId()) continue;
+        if (id == session.getMyId() || ! u.hasCursor || session.isLocked() || u.track != proc.getTrackId()) continue;
         const auto c = colourForUser ? colourForUser (id) : u.colour;
         const float x = (float) beatToX (u.cursorBeat);
         const float y = (float) ((127.0 - u.cursorPitch) * rowH);

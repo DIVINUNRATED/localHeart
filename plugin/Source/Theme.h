@@ -321,7 +321,15 @@ public:
             g.drawRect (r, 1.0f);
             return;
         }
-        if (over || down || primary)
+        if (b.getToggleState())
+        {
+            const auto on = b.findColour (juce::TextButton::buttonOnColourId);      // LIVE, LOCK IN allumés
+            g.setColour (on.withAlpha (0.25f));
+            g.fillRect (r.expanded (2.0f));
+            g.setColour (over ? on.brighter (0.2f) : on);
+            g.fillRect (r);
+        }
+        else if (over || down || primary)
         {
             g.setColour (text.withAlpha (0.18f));
             g.fillRect (r.expanded (2.0f));
@@ -341,9 +349,9 @@ public:
     {
         using namespace theme;
         const auto base = b.findColour (juce::TextButton::buttonColourId);
-        const bool inverted = b.isEnabled() && (over || down || (base != panel2 && base.getPerceivedBrightness() > 0.05f));
+        const bool inverted = b.isEnabled() && (b.getToggleState() || over || down || (base != panel2 && base.getPerceivedBrightness() > 0.05f));
         g.setFont (getTextButtonFont (b, b.getHeight()));
-        g.setColour (! b.isEnabled() ? faint : inverted ? ink : b.findColour (juce::TextButton::textColourOffId));
+        g.setColour (! b.isEnabled() ? dim.withMultipliedAlpha (0.75f) : inverted ? ink : b.findColour (juce::TextButton::textColourOffId));
         g.drawFittedText (b.getButtonText(), b.getLocalBounds().reduced (6, 2), juce::Justification::centred, 1, 0.7f);
     }
 

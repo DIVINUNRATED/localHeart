@@ -35,6 +35,20 @@ jobs:
           if [ -f "$LHT.exe" ]; then LHT="$LHT.exe"; fi
           bash plugin/Tests/ci/two-users.sh "$LHT" server
 
+      - name: Test (toutes les pistes ensemble, solo, mute)
+        shell: bash
+        run: |
+          LHT=build/lhtest_artefacts/Release/lhtest
+          if [ -f "$LHT.exe" ]; then LHT="$LHT.exe"; fi
+          LOCALHEART_SERVER=ws://127.0.0.1:1 "$LHT" --mix-test
+
+      - name: Test (écoute en direct et Lock in, à plusieurs)
+        shell: bash
+        run: |
+          LHT=build/lhtest_artefacts/Release/lhtest
+          if [ -f "$LHT.exe" ]; then LHT="$LHT.exe"; fi
+          bash plugin/Tests/ci/live-lock.sh "$LHT" server
+
       - name: Test (piste Control, souris et son)
         shell: bash
         run: |

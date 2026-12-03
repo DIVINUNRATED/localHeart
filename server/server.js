@@ -11,7 +11,7 @@ const path = require('path');
 const { WebSocketServer } = require('ws');
 
 const PORT = parseInt(process.argv[2] || process.env.PORT || '8787', 10);
-const DATA_DIR = path.join(__dirname, 'data');
+const DATA_DIR = process.env.LH_DATA || path.join(__dirname, 'data');
 const SLOT_COUNT = 64; // rack : instruments (en parallèle) + effets (en série)
 
 fs.mkdirSync(DATA_DIR, { recursive: true });
@@ -42,10 +42,30 @@ function newCode() {
 }
 
 function createRoom(code) {
-  const r = { code, users: new Map(), tracks: {}, bpm: 0, midi: [], avail: {}, needs: {}, saveTimer: null, closeTimer: null };
+  const r = { code, users: new Map(), tracks: {}, deleted: [], bpm: 0, midi: [], avail: {}, needs: {}, saveTimer: null, closeTimer: null };
   rooms.set(code, r);
   log(`[${code}] room créée`);
   return r;
+}
+
+// Serveur relancé pendant une session : les rooms récentes sont relues, et chacun
+// s'y reconnecte tout seul avec le même code.
+function restoreRooms() {
+  for (const f of fs.readdirSync(DATA_DIR)) {
+    if (!f.endsWith('.json')) continue;
+    const file = path.join(DATA_DIR, f);
+    try {
+      const code = f.slice(0, -5);
+      if (normaliseCode(code) !== code || Date.now() - fs.statSync(file).mtimeMs > 12 * 3600 * 1000) continue;
+      const d = JSON.parse(fs.readFileSync(file, 'utf8'));
+      const r = createRoom(code);
+      r.tracks = d.tracks || {};
+      r.deleted = d.deleted || [];
+      r.bpm = d.bpm || 0;
+      r.midi = d.midi || [];
+      closeRoomLater(r);
+    } catch (e) { log(`room ${f} illisible : ${e.message}`); }
+  }
 }
 
 function closeRoomLater(room) {
@@ -64,7 +84,8 @@ function scheduleSave(room) {
   room.saveTimer = setTimeout(() => {
     room.saveTimer = null;
     fs.writeFile(path.join(DATA_DIR, safeName(room.code) + '.json'),
-      JSON.stringify({ tracks: room.tracks, bpm: room.bpm }), () => {});
+      JSON.stringify({ tracks: room.tracks, deleted: room.deleted, bpm: room.bpm, midi: room.midi }),
+      err => { if (err) log(`[${room.code}] sauvegarde impossible : ${err.message}`); });
   }, 2000);
 }
 
@@ -77,7 +98,7 @@ function ensureTrack(room, id) {
   return room.tracks[id];
 }
 
-function publicUser(u) { return { id: u.id, name: u.name, color: u.color, focus: u.focus, track: u.track, cursor: u.cursor }; }
+function publicUser(u) { return { id: u.id, name: u.name, color: u.color, focus: u.focus, track: u.track, cursor: u.cursor, live: u.live, lock: u.lock }; }
 
 function send(ws, obj) { if (ws.readyState === 1) ws.send(JSON.stringify(obj)); }
 function broadcast(room, obj, exceptId) {
@@ -108,7 +129,17 @@ function applyOp(room, op, fromId) {
     return '';
   }
   if (!op || typeof op.track !== 'string' || !op.track) return null;
+  if (op.type === 'track_del') {          // piste supprimée (ou renommée : op.to)
+    delete room.tracks[op.track];
+    delete room.avail[op.track];
+    delete room.needs[op.track];
+    if (!room.deleted.includes(op.track)) room.deleted.push(op.track);
+    room.deleted = room.deleted.slice(-200);
+    scheduleSave(room);
+    return '';
+  }
   const tr = ensureTrack(room, op.track);
+  room.deleted = room.deleted.filter(t => t !== op.track);
   switch (op.type) {
     case 'track': // création / déclaration de piste
       break;
@@ -174,9 +205,15 @@ function dispatchRenderJobs(room, track) {
     const u = room.users.get(uid);
     if (!u) { needs.delete(uid); continue; }
     send(u.ws, { t: 'renderer', track, id: r ? r.id : null, name: r ? r.name : null });
-    if (r && r.id !== uid) send(r.ws, { t: 'render_job', track, for: uid, bpm: req.bpm, sr: req.sr });
+    // priv : celui qui demande est en « Lock in », ce sont ses notes à lui qu'il faut calculer
+    if (r && r.id !== uid) send(r.ws, { t: 'render_job', track, for: uid, bpm: req.bpm, sr: req.sr, priv: req.priv });
     if (process.env.LH_DEBUG) log(`[${room.code}] rendu « ${track} » pour ${u.name} -> ${r ? r.name : 'personne'}`);
   }
+}
+
+// Qui n'a pas les plugins d'une piste : les autres savent alors s'il faut envoyer du vrai son en direct
+function broadcastNeeds(room, track) {
+  broadcast(room, { t: 'needs', track, ids: [...(room.needs[track] ? room.needs[track].keys() : [])] });
 }
 
 // --- Serveur ----------------------------------------------------------------
@@ -203,16 +240,20 @@ wss.on('connection', (ws, req) => {
       if (len > data.length - 4) return;
       let hdr;
       try { hdr = JSON.parse(data.subarray(4, 4 + len).toString('utf8')); } catch (_) { return; }
-      const target = room.users.get(hdr.to);
-      if (!target) return;
+      const live = hdr.to === '*needs';   // son en direct : à tous ceux qui écoutent sans avoir les plugins
+      const targets = live
+        ? [...(room.needs[hdr.track] ? room.needs[hdr.track].keys() : [])].map(id => room.users.get(id)).filter(u => u && u.id !== me.id && u.live && !u.lock)
+        : [room.users.get(hdr.to)].filter(Boolean);
+      if (targets.length === 0 || (live && me.lock)) return;
       hdr.from = me.id;
       const h = Buffer.from(JSON.stringify(hdr), 'utf8');
       const out = Buffer.alloc(4 + h.length + (data.length - 4 - len));
       out.writeUInt32LE(h.length, 0);
       h.copy(out, 4);
       data.copy(out, 4 + h.length, 4 + len);
-      if (target.ws.readyState === 1) target.ws.send(out, { binary: true });
-      log(`[${room.code}] son rendu « ${hdr.track} » ${me.name} -> ${target.name} (${Math.round(out.length / 1024)} Ko)`);
+      for (const u of targets) if (u.ws.readyState === 1) u.ws.send(out, { binary: true });
+      if (!live) log(`[${room.code}] son rendu « ${hdr.track} » ${me.name} -> ${targets[0].name} (${Math.round(out.length / 1024)} Ko)`);
+      else if (hdr.end) log(`[${room.code}] son en direct « ${hdr.track} » ${me.name} -> ${targets.map(u => u.name).join(', ')}`);
       return;
     }
 
@@ -236,9 +277,12 @@ wss.on('connection', (ws, req) => {
       clearTimeout(room.closeTimer);
       const usedColors = new Set([...room.users.values()].map(u => u.color));
       const color = msg.color || COLORS.find(c => !usedColors.has(c)) || COLORS[nextUserId % COLORS.length];
-      me = { id: 'u' + (nextUserId++), name: String(msg.name || 'Anonyme').slice(0, 32), color, focus: '', track: '', cursor: null, ws };
+      me = { id: 'u' + (nextUserId++), name: String(msg.name || 'Anonyme').slice(0, 32), color, focus: '', track: '', cursor: null, live: false, lock: false, ws };
       room.users.set(me.id, me);
-      send(ws, { t: 'welcome', room: room.code, you: publicUser(me), users: [...room.users.values()].map(publicUser), state: { tracks: room.tracks, bpm: room.bpm, midi: room.midi } });
+      send(ws, { t: 'welcome', room: room.code, you: publicUser(me), users: [...room.users.values()].map(publicUser), state: {
+        tracks: room.tracks, bpm: room.bpm, midi: room.midi, deleted: room.deleted,
+        needs: Object.fromEntries(Object.entries(room.needs).map(([t, m]) => [t, [...m.keys()]])),
+      } });
       broadcast(room, { t: 'user_join', user: publicUser(me) }, me.id);
       log(`[${room.code}] + ${me.name} (${me.id}) — ${room.users.size} connecté(s)`);
       return;
@@ -260,22 +304,34 @@ wss.on('connection', (ws, req) => {
         me.cursor = msg.cursor || null;
         broadcast(room, { t: 'presence', id: me.id, focus: me.focus, track: me.track, cursor: me.cursor }, me.id);
         break;
+      case 'mode':                        // écoute en direct / Lock in
+        me.live = !!msg.live;
+        me.lock = !!msg.lock;
+        broadcast(room, { t: 'mode', id: me.id, live: me.live, lock: me.lock });
+        break;
+      case 'live':                        // notes essayées, clavier, lecture : à ceux qui écoutent
+        if (me.lock) break;
+        for (const u of room.users.values())
+          if (u.id !== me.id && u.live && !u.lock) send(u.ws, { t: 'live', from: me.id, d: msg.d });
+        break;
       case 'avail': {
         if (process.env.LH_DEBUG) log(`[${room.code}] ${me.name} avail « ${msg.track} » = ${msg.ok}`);
         const set = room.avail[msg.track] || (room.avail[msg.track] = new Set());
         if (msg.ok) set.add(me.id); else set.delete(me.id);
-        if (msg.ok && room.needs[msg.track]) room.needs[msg.track].delete(me.id);
+        if (msg.ok && room.needs[msg.track] && room.needs[msg.track].delete(me.id)) broadcastNeeds(room, msg.track);
         dispatchRenderJobs(room, msg.track);
         break;
       }
       case 'render_request': {
         const needs = room.needs[msg.track] || (room.needs[msg.track] = new Map());
-        needs.set(me.id, { bpm: Number(msg.bpm) || 120, sr: Number(msg.sr) || 48000 });
+        const isNew = !needs.has(me.id);
+        needs.set(me.id, { bpm: Number(msg.bpm) || 120, sr: Number(msg.sr) || 48000, priv: msg.priv });
+        if (isNew) broadcastNeeds(room, msg.track);
         dispatchRenderJobs(room, msg.track);
         break;
       }
       case 'render_cancel':
-        if (room.needs[msg.track]) room.needs[msg.track].delete(me.id);
+        if (room.needs[msg.track] && room.needs[msg.track].delete(me.id)) broadcastNeeds(room, msg.track);
         break;
       case 'chat':
         broadcast(room, { t: 'chat', id: me.id, name: me.name, text: String(msg.text || '').slice(0, 500) });
@@ -288,7 +344,7 @@ wss.on('connection', (ws, req) => {
     room.users.delete(me.id);
     const touched = [];
     for (const [tr, set] of Object.entries(room.avail)) if (set.delete(me.id)) touched.push(tr);
-    for (const needs of Object.values(room.needs)) needs.delete(me.id);
+    for (const [tr, needs] of Object.entries(room.needs)) if (needs.delete(me.id)) broadcastNeeds(room, tr);
     broadcast(room, { t: 'user_leave', id: me.id });
     for (const tr of touched) dispatchRenderJobs(room, tr);
     log(`[${room.code}] - ${me.name} (${me.id}) — ${room.users.size} connecté(s)`);
@@ -305,6 +361,7 @@ setInterval(() => {
   }
 }, 20000);
 
+restoreRooms();
 httpServer.listen(PORT, () => {
   log(`localHeart serveur prêt sur le port ${PORT}`);
   log(`Local :      ws://localhost:${PORT}`);

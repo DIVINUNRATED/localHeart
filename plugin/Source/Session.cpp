@@ -122,10 +122,12 @@ Session::Session()
     server = settings->getValue ("server", defaultServer);
     name = settings->getValue ("name", juce::SystemStats::getFullUserName().upToFirstOccurrenceOf (" ", false, false));
     if (name.isEmpty()) name = "Moi";
+    live = settings->getBoolValue ("live", false);
 
     // Variables d'environnement (utiles pour les tests)
     auto env = [] (const char* k) { return juce::SystemStats::getEnvironmentVariable (k, {}); };
     if (env ("LOCALHEART_SERVER").isNotEmpty()) server = env ("LOCALHEART_SERVER");
+    if (env ("LOCALHEART_LIVE").isNotEmpty())   live = env ("LOCALHEART_LIVE") == "1";
     if (env ("LOCALHEART_NAME").isNotEmpty())   name = env ("LOCALHEART_NAME");
 
     // Tests : créer / rejoindre une room automatiquement
@@ -177,6 +179,7 @@ void Session::begin (Mode m, const juce::String& code, const juce::String& n)
     mode = m;
     room = code.toUpperCase().retainCharacters ("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789");
     lastError.clear();
+    clearLock();
     wantConnected = true;
     startConnection();
 }
@@ -201,8 +204,19 @@ void Session::startConnection()
     ws->connect (server);
 }
 
+void Session::clearLock()
+{
+    locked = lockResync = false;
+    lockOut.clear();
+    lockIn_.clear();
+    lockShared.clear();
+}
+
 void Session::disconnect()
 {
+    // On garde son travail ; le Lock in n'a plus de sens hors de la room
+    clearLock();
+    needs.clear();
     wantConnected = false;
     ws.reset();
     status = Status::offline;
@@ -234,6 +248,12 @@ Track* Session::getTrack (const juce::String& id)
     return it != tracks.end() ? &it->second : nullptr;
 }
 
+Track* Session::getSharedTrack (const juce::String& id)
+{
+    auto it = lockShared.find (id);
+    return it != lockShared.end() ? &it->second : nullptr;
+}
+
 Track& Session::ensureTrack (const juce::String& id)
 {
     auto& t = tracks[id];
@@ -243,6 +263,227 @@ Track& Session::ensureTrack (const juce::String& id)
 
 void Session::addListener (TrackListener* l)    { listeners.addIfNotAlreadyThere (l); }
 void Session::removeListener (TrackListener* l) { listeners.removeFirstMatchingValue (l); }
+
+void Session::addInstance (InstanceListener* i)      { instances.addIfNotAlreadyThere (i); notifyInstances(); }
+void Session::removeInstance (InstanceListener* i)   { instances.removeFirstMatchingValue (i); notifyInstances(); }
+
+void Session::notifyInstances()
+{
+    for (auto* i : juce::Array<InstanceListener*> (instances))
+        if (instances.contains (i)) i->tracksChanged();
+    sendChangeMessage();
+}
+
+InstanceListener* Session::instanceFor (const juce::String& trackId) const
+{
+    for (auto* i : instances)
+        if (i->getTrackId() == trackId) return i;
+    return instances.isEmpty() ? nullptr : instances.getFirst();
+}
+
+//==============================================================================
+bool Session::isAudible (const juce::String& t) const
+{
+    return soloed.empty() ? muted.count (t) == 0 : soloed.count (t) > 0;
+}
+
+void Session::toggleSolo (const juce::String& t, bool exclusive)
+{
+    const bool was = soloed.count (t) > 0;
+    const bool only = was && soloed.size() == 1;
+    if (exclusive) { soloed.clear(); if (! only) soloed.insert (t); }
+    else if (was) soloed.erase (t);
+    else soloed.insert (t);
+    notifyInstances();
+}
+
+void Session::setMuted (const juce::String& t, bool on)
+{
+    if (on) muted.insert (t); else muted.erase (t);
+    notifyInstances();
+}
+
+void Session::playAll()
+{
+    soloed.clear();
+    muted.clear();
+    notifyInstances();
+}
+
+void Session::removeLocally (const juce::String& id, const juce::String& to)
+{
+    const bool solo = soloed.erase (id) > 0, mute = muted.erase (id) > 0;
+    if (to.isNotEmpty()) { if (solo) soloed.insert (to); if (mute) muted.insert (to); }
+    needs.erase (id);
+    for (auto* i : juce::Array<InstanceListener*> (instances))
+        if (instances.contains (i)) i->trackRemoved (id, to);
+    tracks.erase (id);
+    notifyInstances();
+}
+
+void Session::deleteTrack (const juce::String& id, const juce::String& renamedTo)
+{
+    auto* o = new juce::DynamicObject();
+    o->setProperty ("type", "track_del");
+    o->setProperty ("track", id);
+    if (renamedTo.isNotEmpty()) o->setProperty ("to", renamedTo);
+    submit (juce::var (o));
+}
+
+//==============================================================================
+void Session::sendMode()
+{
+    auto* o = new juce::DynamicObject();
+    o->setProperty ("t", "mode");
+    o->setProperty ("live", live);
+    o->setProperty ("lock", locked);
+    sendMessage (juce::var (o));
+}
+
+void Session::setLive (bool on)
+{
+    if (live == on) return;
+    live = on;
+    if (juce::SystemStats::getEnvironmentVariable ("LOCALHEART_LIVE", {}).isEmpty())   // pas pendant les tests
+    {
+        settings->setValue ("live", live);
+        settings->saveIfNeeded();
+    }
+    if (! live)
+        for (auto* i : juce::Array<InstanceListener*> (instances)) i->liveTransport ({}, false, 0.0, 0.0);
+    sendMode();
+    sendChangeMessage();
+}
+
+bool Session::someoneListening() const
+{
+    if (status != Status::online || locked) return false;
+    for (auto& [id, u] : users)
+        if (id != myId && u.live && ! u.locked) return true;
+    return false;
+}
+
+bool Session::someoneNeedsAudio (const juce::String& trackId) const
+{
+    auto it = needs.find (trackId);
+    if (it == needs.end() || ! someoneListening()) return false;
+    for (auto& id : it->second)
+    {
+        auto u = users.find (id);
+        if (id != myId && u != users.end() && u->second.live && ! u->second.locked) return true;
+    }
+    return false;
+}
+
+void Session::sendLive (const juce::var& msg)
+{
+    if (! someoneListening()) return;
+    auto* o = new juce::DynamicObject();
+    o->setProperty ("t", "live");
+    o->setProperty ("d", msg);
+    sendMessage (juce::var (o));
+}
+
+//==============================================================================
+// Lock in : 'tracks' devient ma version à moi, 'lockShared' reste celle de la room.
+void Session::lockIn()
+{
+    if (locked || status != Status::online) return;
+    for (auto* l : juce::Array<TrackListener*> (listeners)) l->flushOutgoing();
+    setPresence ("Lock in", {}, false, 0, 0);
+    lockOut.clear();
+    lockIn_.clear();
+    lockResync = false;
+    lockShared = tracks;
+    for (auto* l : juce::Array<TrackListener*> (listeners))
+        if (auto* t = getSharedTrack (l->getTrackId())) l->captureStates (*t);
+    locked = true;
+    for (auto* i : juce::Array<InstanceListener*> (instances)) i->liveTransport ({}, false, 0.0, 0.0);
+    sendMode();
+    sendChangeMessage();
+}
+
+void Session::unlock (bool share)
+{
+    if (! locked) return;
+    for (auto* l : juce::Array<TrackListener*> (listeners)) l->flushOutgoing();   // encore rangé dans lockOut
+    const auto mine = lockOut, theirs = lockIn_;
+    const auto shared = std::move (lockShared);
+    const bool resync = lockResync;
+    lockOut.clear();
+    lockIn_.clear();
+    lockShared.clear();
+    locked = lockResync = false;
+    sendMode();
+
+    auto reset = [&] (const juce::String& id)
+    {
+        auto it = shared.find (id);
+        if (it == shared.end()) { removeLocally (id, {}); return; }     // créée (ou supprimée par l'autre) entre-temps
+        tracks[id] = it->second;
+        notifyTrack (id, { ChangeKind::reset });
+    };
+
+    if (! share || resync)
+    {
+        // On repart de la version de la room. (resync : coupure réseau pendant le Lock in, tout est à relire)
+        std::set<juce::String> ids;
+        for (auto& [id, t] : tracks) if (resync || mine.touches (id)) ids.insert (id);
+        for (auto& [id, t] : shared) if (resync || mine.touches (id)) ids.insert (id);
+        std::vector<Track> keep;
+        for (auto& id : ids)
+        {
+            if (share && shared.count (id) == 0)
+            {
+                // Piste que la room n'a pas : on la publie entière
+                if (auto* t = getTrack (id); t != nullptr && t->hasContent()) keep.push_back (*t);
+                continue;
+            }
+            reset (id);
+        }
+        for (auto& op : theirs.ordered())
+            if (const auto t = op.getProperty ("track", "").toString(); ids.count (t) == 0) applyOp (op, false);
+        for (auto& t : keep) publishTrack (t, false);
+        if (share)
+            for (auto& op : mine.ordered())
+            {
+                const auto t = op.getProperty ("track", "").toString();
+                if (shared.count (t) == 0) continue;
+                applyOp (op, false);
+                sendOp (op);
+            }
+    }
+    else
+    {
+        // 1) Les modifs des autres, sauf sur ce que j'ai changé moi aussi (ma version gagne)
+        std::set<juce::String> republish;
+        for (auto& op : theirs.ordered())
+        {
+            const auto t = op.getProperty ("track", "").toString();
+            const auto type = op.getProperty ("type", "").toString();
+            if (type == "track_del" && mine.touches (t)) { republish.insert (t); continue; }   // supprimée, mais j'y ai travaillé
+            if (mine.deletes (t) || mine.has (OpQueue::keyOf (op))) continue;
+            if ((type == "param" || type == "slot_state") && mine.has ({ t, OpQueue::slotSub (op) })) continue;
+            applyOp (op, false);
+        }
+        // 2) Les miennes
+        for (auto& op : mine.ordered())
+        {
+            const auto t = op.getProperty ("track", "").toString();
+            const auto type = op.getProperty ("type", "").toString();
+            if (republish.count (t) > 0) continue;
+            if ((type == "param" || type == "slot_state")
+                && theirs.has ({ t, OpQueue::slotSub (op) }) && ! mine.has ({ t, OpQueue::slotSub (op) })) continue;   // l'autre a changé de plugin
+            sendOp (op);
+        }
+        for (auto& id : republish)
+            if (auto* t = getTrack (id)) { const auto copy = *t; publishTrack (copy, false); }
+    }
+
+    for (auto* l : juce::Array<TrackListener*> (listeners))
+        if (listeners.contains (l)) l->sessionOnline();
+    notifyInstances();
+}
 
 juce::String Session::newId() const
 {
@@ -258,6 +499,7 @@ juce::String Session::keyFor (const juce::var& op)
     if (type == "note_set") return "n|" + track + "|" + op.getProperty ("note", juce::var()).getProperty ("id", "").toString();
     if (type == "note_del") return "n|" + track + "|" + op.getProperty ("id", "").toString();
     if (type == "loop_len") return "l|" + track;
+    if (type == "track" || type == "track_del") return "t|" + track;
     if (type == "patch_set") return "x|" + track;
     if (type == "chan_set") return "c|" + track;
     if (type == "slot_set" || type == "slot_state") return "s|" + track + "|" + op.getProperty ("idx", 0).toString();
@@ -271,10 +513,18 @@ juce::String Session::keyFor (const juce::var& op)
 void Session::submit (const juce::var& op)
 {
     applyOp (op, true);
+    if (locked && op.hasProperty ("track"))     // Lock in : la modif reste ici pour l'instant
+    {
+        lockOut.add (op);
+        return;
+    }
+    sendOp (op);
+}
 
+void Session::sendOp (const juce::var& op)
+{
     if (status != Status::online || ws == nullptr)
         return;
-
     auto key = keyFor (op);
     ++seq;
     if (key.isNotEmpty())
@@ -287,14 +537,13 @@ void Session::submit (const juce::var& op)
     ws->sendText (juce::JSON::toString (juce::var (m), true));
 }
 
-void Session::publishTrack (const Track& t)
+void Session::publishTrack (const Track& t, bool notify)
 {
     auto& dst = ensureTrack (t.id);
     dst = t;
-    notifyTrack (t.id, { ChangeKind::reset });
-
-    if (status != Status::online) return;
-
+    if (notify) notifyTrack (t.id, { ChangeKind::reset });
+    notifyInstances();
+    if (status != Status::online && ! locked) return;
     auto mk = [&] (const char* type) { auto* o = new juce::DynamicObject(); o->setProperty ("type", type); o->setProperty ("track", t.id); return o; };
 
     { auto* o = mk ("track"); submit (juce::var (o)); }
@@ -403,21 +652,36 @@ void Session::applyOp (const juce::var& op, bool local)
         sendChangeMessage();
         return;
     }
-    auto trackId = op.getProperty ("track", "").toString();
+    const auto trackId = op.getProperty ("track", "").toString();
     if (trackId.isEmpty()) return;
-
-    auto& t = ensureTrack (trackId);
+    if (type == "track_del")
+    {
+        removeLocally (trackId, op.getProperty ("to", "").toString());
+        return;
+    }
+    const bool isNew = tracks.count (trackId) == 0;
     Change c;
     c.local = local;
+    if (applyToTracks (tracks, op, c)) notifyTrack (trackId, c);
+    if (isNew) notifyInstances();
+}
+
+bool Session::applyToTracks (std::map<juce::String, Track>& dst, const juce::var& op, Change& c)
+{
+    const auto type = op.getProperty ("type", "").toString();
+    const auto trackId = op.getProperty ("track", "").toString();
+    if (type == "track_del") { dst.erase (trackId); return false; }
+    auto& t = dst[trackId];
+    t.id = trackId;
 
     if (type == "track")
     {
-        return;
+        return false;
     }
     if (type == "note_set")
     {
         auto n = Note::fromVar (op.getProperty ("note", juce::var()));
-        if (n.id.isEmpty()) return;
+        if (n.id.isEmpty()) return false;
         t.notes[n.id] = n;
         c.kind = ChangeKind::notes;
     }
@@ -446,7 +710,7 @@ void Session::applyOp (const juce::var& op, bool local)
     else if (type == "slot_set")
     {
         int i = (int) op.getProperty ("idx", 0);
-        if (! juce::isPositiveAndBelow (i, kNumSlots)) return;
+        if (! juce::isPositiveAndBelow (i, kNumSlots)) return false;
         auto& s = t.slots[(size_t) i];
         auto plugin = op.getProperty ("plugin", juce::var());
         s = Slot();
@@ -463,7 +727,7 @@ void Session::applyOp (const juce::var& op, bool local)
     else if (type == "slot_state")
     {
         int i = (int) op.getProperty ("idx", 0);
-        if (! juce::isPositiveAndBelow (i, kNumSlots) || ! t.slots[(size_t) i].used) return;
+        if (! juce::isPositiveAndBelow (i, kNumSlots) || ! t.slots[(size_t) i].used) return false;
         t.slots[(size_t) i].state = op.getProperty ("state", "").toString();
         t.slots[(size_t) i].params.clear();
         c.kind = ChangeKind::slotState;
@@ -472,7 +736,7 @@ void Session::applyOp (const juce::var& op, bool local)
     else if (type == "param")
     {
         int i = (int) op.getProperty ("idx", 0);
-        if (! juce::isPositiveAndBelow (i, kNumSlots) || ! t.slots[(size_t) i].used) return;
+        if (! juce::isPositiveAndBelow (i, kNumSlots) || ! t.slots[(size_t) i].used) return false;
         c.kind = ChangeKind::param;
         c.idx = i;
         c.param = (int) op.getProperty ("p", 0);
@@ -481,10 +745,10 @@ void Session::applyOp (const juce::var& op, bool local)
     }
     else
     {
-        return;
+        return false;
     }
 
-    notifyTrack (trackId, c);
+    return true;
 }
 
 void Session::notifyTrack (const juce::String& trackId, const Change& c)
@@ -499,8 +763,7 @@ void Session::notifyTrack (const juce::String& trackId, const Change& c)
 void Session::setPresence (const juce::String& focus, const juce::String& track,
                            bool hasCursor, double beat, double pitch)
 {
-    if (status != Status::online || ws == nullptr) return;
-
+    if (status != Status::online || ws == nullptr || locked) return;   // Lock in : on ne montre plus ce qu'on fait
     auto now = juce::Time::getMillisecondCounter();
     if (hasCursor && now - lastPresenceMs < 33) return; // ~30 fois par seconde max
     lastPresenceMs = now;
@@ -621,6 +884,8 @@ User Session::userFromVar (const juce::var& v) const
     u.colour = juce::Colour::fromString ("ff" + v.getProperty ("color", "#888888").toString().removeCharacters ("#"));
     u.focus = v.getProperty ("focus", "").toString();
     u.track = v.getProperty ("track", "").toString();
+    u.live = (bool) v.getProperty ("live", false);
+    u.locked = (bool) v.getProperty ("lock", false);
     auto cur = v.getProperty ("cursor", juce::var());
     u.hasCursor = cur.isObject();
     if (u.hasCursor)
@@ -661,19 +926,37 @@ void Session::handleWelcome (const juce::var& msg)
         for (auto& v : *ml)
             midiLibrary.push_back (midiFromVar (v));
 
-    std::vector<Track> toPublish;
-    for (auto& [id, t] : tracks)
-    {
-        bool hasContent = ! t.notes.empty();
-        for (auto& s : t.slots) hasContent = hasContent || s.used;
-        if (hasContent && serverTracks.find (id) == serverTracks.end())
-            toPublish.push_back (t);
-    }
+    needs.clear();
+    if (auto* no = msg.getProperty ("state", juce::var()).getProperty ("needs", juce::var()).getDynamicObject())
+        for (auto& prop : no->getProperties())
+            if (auto* ids = prop.value.getArray())
+                for (auto& u : *ids) needs[prop.name.toString()].insert (u.toString());
 
-    for (auto& [id, t] : serverTracks)
+    std::set<juce::String> deleted;       // supprimées pendant qu'on était coupé
+    if (auto* dl = msg.getProperty ("state", juce::var()).getProperty ("deleted", juce::var()).getArray())
+        for (auto& d : *dl) deleted.insert (d.toString());
+
+    std::vector<Track> toPublish;
+    if (locked)
     {
-        tracks[id] = t;
-        notifyTrack (id, { ChangeKind::reset });
+        // Coupure pendant un Lock in : on garde sa version, celle de la room attend le retour
+        lockShared = serverTracks;
+        lockIn_.clear();
+        lockResync = true;
+    }
+    else
+    {
+        for (auto& [id, t] : tracks)
+            if (t.hasContent() && serverTracks.count (id) == 0 && deleted.count (id) == 0)
+                toPublish.push_back (t);
+        for (auto& id : deleted)
+            if (tracks.count (id) > 0 && serverTracks.count (id) == 0) removeLocally (id, {});
+
+        for (auto& [id, t] : serverTracks)
+        {
+            tracks[id] = t;
+            notifyTrack (id, { ChangeKind::reset });
+        }
     }
 
     status = Status::online;
@@ -688,7 +971,8 @@ void Session::handleWelcome (const juce::var& msg)
         if (listeners.contains (l))
             l->sessionOnline();
 
-    sendChangeMessage();
+    sendMode();
+    notifyInstances();
 }
 
 void Session::handleText (const juce::String& text)
@@ -704,6 +988,7 @@ void Session::handleText (const juce::String& text)
     {
         lastError = msg.getProperty ("message", "Erreur").toString();
         wantConnected = false;
+        clearLock();
         ws.reset();
         status = Status::offline;
         statusText = lastError;
@@ -728,7 +1013,47 @@ void Session::handleText (const juce::String& text)
         if (key.isNotEmpty() && pending.count (key) > 0)
             return; // notre modif plus récente va arriver après et gagner
 
+        if (locked && op.hasProperty ("track"))
+        {
+            // Lock in : la modif de l'autre attend, mais la version partagée reste à jour
+            Change c;
+            applyToTracks (lockShared, op, c);
+            lockIn_.add (op);
+            sendChangeMessage();
+            return;
+        }
         applyOp (op, false);
+    }
+    else if (t == "mode")
+    {
+        auto it = users.find (msg.getProperty ("id", "").toString());
+        if (it != users.end())
+        {
+            it->second.live = (bool) msg.getProperty ("live", false);
+            it->second.locked = (bool) msg.getProperty ("lock", false);
+            if (it->second.locked) it->second.hasCursor = false;
+            sendChangeMessage();
+        }
+    }
+    else if (t == "needs")
+    {
+        auto& set = needs[msg.getProperty ("track", "").toString()];
+        set.clear();
+        if (auto* ids = msg.getProperty ("ids", juce::var()).getArray())
+            for (auto& u : *ids) set.insert (u.toString());
+    }
+    else if (t == "live")
+    {
+        if (! live || locked) return;
+        const auto from = msg.getProperty ("from", "").toString();
+        const auto d = msg.getProperty ("d", juce::var());
+        if (d.getProperty ("k", "").toString() == "play")
+        {
+            for (auto* i : juce::Array<InstanceListener*> (instances))
+                i->liveTransport (from, (bool) d.getProperty ("on", false), (double) d.getProperty ("ppq", 0.0), (double) d.getProperty ("bpm", 120.0));
+        }
+        else if (auto* i = instanceFor (d.getProperty ("track", "").toString()))
+            i->liveEvents (from, d);
     }
     else if (t == "user_join")
     {
@@ -738,7 +1063,9 @@ void Session::handleText (const juce::String& text)
     }
     else if (t == "user_leave")
     {
-        users.erase (msg.getProperty ("id", "").toString());
+        const auto gone = msg.getProperty ("id", "").toString();
+        users.erase (gone);
+        for (auto* i : juce::Array<InstanceListener*> (instances)) i->liveTransport (gone, false, 0.0, 0.0);
         sendChangeMessage();
     }
     else if (t == "presence")
@@ -768,7 +1095,8 @@ void Session::handleText (const juce::String& text)
             {
                 l->renderJob (msg.getProperty ("for", "").toString(),
                               (double) msg.getProperty ("bpm", 120.0),
-                              (double) msg.getProperty ("sr", 48000.0));
+                              (double) msg.getProperty ("sr", 48000.0),
+                              msg.getProperty ("priv", juce::var()));
                 break; // une seule instance rend
             }
     }
@@ -789,11 +1117,18 @@ void Session::handleBinary (const juce::MemoryBlock& data)
     if (len > data.getSize() - 4) return;
 
     auto header = juce::JSON::parse (juce::String::fromUTF8 ((const char*) b + 4, (int) len));
-    if (header.getProperty ("t", "").toString() != "render_data") return;
+    const auto kind = header.getProperty ("t", "").toString();
+    if (kind != "render_data" && kind != "live_audio") return;
 
     auto track = header.getProperty ("track", "").toString();
     auto* pcm = (const char*) b + 4 + len;
     auto bytes = data.getSize() - 4 - len;
+    if (kind == "live_audio")
+    {
+        if (live && ! locked)
+            if (auto* i = instanceFor (track)) i->liveAudio (header, pcm, bytes);
+        return;
+    }
 
     for (auto* l : juce::Array<TrackListener*> (listeners))
         if (listeners.contains (l) && l->getTrackId() == track)

@@ -377,6 +377,23 @@ void SharedPianoRoll::paintKeyboard (juce::Graphics& g, juce::Rectangle<int> cli
     g.fillRect (x0 + keysW - 2, clip.getY(), 2, clip.getHeight());
 }
 
+// Hauteur réelle des majuscules et chiffres : sert à centrer le nom dans la note
+// (le centrage de JUCE compte la place des accents et des jambages, le texte tombait trop bas)
+static int capHeight (const juce::Font& f)
+{
+    static std::map<int, int> cache;
+    auto& h = cache[juce::roundToInt (f.getHeight() * 10.0f)];
+    if (h == 0)
+    {
+        juce::GlyphArrangement ga;
+        ga.addLineOfText (f, "C5", 0.0f, 0.0f);
+        juce::Path path;
+        ga.createPath (path);
+        h = juce::jmax (1, juce::roundToInt (path.getBounds().getHeight()));
+    }
+    return h;
+}
+
 void SharedPianoRoll::paint (juce::Graphics& g)
 {
     auto& t = proc.getTrack();
@@ -422,40 +439,47 @@ void SharedPianoRoll::paint (juce::Graphics& g)
         g.fillRect (rx1 - 1.5f, (float) clip.getY(), 1.5f, (float) clip.getHeight());
     }
 
-    // Notes (couleur = auteur), sélection soulignée
-    for (auto& [id, n] : t.notes)
-    {
-        juce::Rectangle<float> r ((float) beatToX (n.start) + 1.0f, (float) pitchToY (n.pitch) + 1.0f,
-                                  (float) (beatToX (n.start + n.len) - beatToX (n.start)) - 1.0f, (float) rowH - 2.0f);
-        if (! r.toNearestInt().intersects (clip)) continue;
-        const bool sel = selection.count (id) > 0;
-        auto c = colourForUser ? colourForUser (n.by) : text;
-        if (sel) c = accent().brighter (0.35f);
+    // Notes (couleur = auteur) : bloc plein, nom lisible, cadre blanc autour des notes sélectionnées
+    const juce::Colour ink (0xff031008);
+    const auto labelFont = font (juce::jlimit (10.0f, 17.0f, (float) rowH * 0.8f), 700);
+    const int capH = capHeight (labelFont);
+    for (int pass = 0; pass < 2; ++pass)                   // la sélection passe au-dessus des voisines
+        for (auto& [id, n] : t.notes)
+        {
+            const bool sel = selection.count (id) > 0;
+            if (sel != (pass == 1)) continue;
+            // coordonnées entières : bords nets
+            const int x0 = (int) beatToX (n.start) + 1, x1 = juce::jmax (x0 + 3, (int) beatToX (n.start + n.len));
+            const juce::Rectangle<int> r (x0, pitchToY (n.pitch) + 1, x1 - x0, rowH - 2);
+            if (! r.expanded (2).intersects (clip)) continue;
+            const auto c = colourForUser ? colourForUser (n.by) : text;
 
-        const float rad = juce::jmin (4.0f, r.getHeight() * 0.35f);
-        juce::ignoreUnused (rad);
-        g.setColour (c);
-        g.fillRect (r);
-        g.setColour (juce::Colour (0xff031008));
-        g.drawRect (r, 1.0f);                              // contour net
-        if (sel)
-        {
-            g.setColour (juce::Colour (0xff06170c));
-            g.drawRect (r.reduced (1.5f), 1.5f);
+            g.setColour (sel ? juce::Colours::white : ink);
+            g.fillRect (r.expanded (1));
+            g.setColour (sel ? c.brighter (0.5f) : c);
+            g.fillRect (r);
+            if (r.getWidth() > 14)                         // bord droit : se tire pour allonger
+            {
+                g.setColour (ink.withAlpha (0.28f));
+                g.fillRect (r.withLeft (r.getRight() - 4));
+            }
+            if (n.rep > 0)                                 // note répétée : on montre les coupures
+            {
+                g.setColour (ink);
+                for (int k = 1; k <= n.rep; ++k)
+                    g.fillRect (r.getX() + r.getWidth() * k / (n.rep + 1) - 1, r.getY(), 2, r.getHeight());
+            }
+
+            // Nom : seulement s'il tient en entier (dans le premier morceau si la note est répétée)
+            const auto name = noteName (n.pitch);
+            const int room = r.getWidth() / (n.rep + 1) - (n.rep > 0 ? 8 : 11);
+            if (r.getHeight() >= capH + 2 && room >= juce::GlyphArrangement::getStringWidthInt (labelFont, name))
+            {
+                g.setColour (ink);
+                g.setFont (labelFont);
+                g.drawSingleLineText (name, r.getX() + 5, r.getY() + (r.getHeight() + capH) / 2);
+            }
         }
-        if (n.rep > 0)   // note répétée : on montre les coupures
-        {
-            g.setColour (juce::Colours::black.withAlpha (0.55f));
-            for (int k = 1; k <= n.rep; ++k)
-                g.fillRect (r.getX() + r.getWidth() * k / (n.rep + 1.0f) - 1.0f, r.getY() + 2.0f, 2.0f, r.getHeight() - 4.0f);
-        }
-        if (r.getWidth() > 30.0f && rowH >= 11)
-        {
-            g.setColour (juce::Colour (0xff031008));
-            g.setFont (font (juce::jmin (11.0f, rowH - 2.0f), 700));
-            g.drawText (noteName (n.pitch), r.withTrimmedLeft (6.0f), juce::Justification::centredLeft, false);
-        }
-    }
 
     // Aperçus des outils
     if (hover.x >= 0 && ! inKeyboard (hover.x) && drag == Drag::none)

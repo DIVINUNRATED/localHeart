@@ -116,6 +116,32 @@ inline void soundTests()
     check (std::abs (1200.0 * std::log2 (d.freq / c.freq) + 50.0) < 15.0, "synthe : pitch fin -50 ct -> " + juce::String (1200.0 * std::log2 (d.freq / c.freq), 1) + " ct");
 }
 
+// Captures rapprochées des notes à plusieurs zooms  (--notes-snapshot prefixe)
+inline void notesSnapshot (LocalHeartProcessor& proc, const juce::String& prefix, const std::function<void()>& pump)
+{
+    std::unique_ptr<juce::AudioProcessorEditor> ed (proc.createEditorIfNeeded());
+    for (int i = 0; i < 12; ++i) pump();
+    auto* roll = findChild<SharedPianoRoll> (*ed);
+    struct N { int pitch; double start, len; int rep; };
+    for (auto x : { N { 79, 0, 1, 0 }, N { 78, 1, 0.25, 0 }, N { 77, 1.25, 0.5, 0 }, N { 76, 2, 2, 3 }, N { 75, 1, 1, 0 }, N { 74, 0, 0.5, 0 }, N { 73, 2, 1.5, 0 } })
+    {
+        lh::Note n;
+        n.id = proc.getSession().newId(); n.pitch = x.pitch; n.start = x.start; n.len = x.len; n.rep = x.rep; n.by = proc.getSession().getMyId();
+        proc.setNote (n);
+    }
+    for (int row : { 12, 18, 26 })
+    {
+        roll->rowH = row;
+        roll->updateSize();
+        gesture (*roll, { { (int) roll->beatToX (0.0) + 8, roll->pitchToY (79) + row / 2 } });      // clic : sélectionne la première
+        auto img = roll->createComponentSnapshot ({ 0, roll->pitchToY (80), 340, row * 9 }, true, 2.0f);
+        juce::File f (prefix + juce::String (row) + ".png");
+        f.deleteFile();
+        juce::FileOutputStream os (f);
+        juce::PNGImageFormat().writeImageToStream (img, os);
+    }
+}
+
 inline int run (LocalHeartProcessor& proc, const juce::String& snapshot, const std::function<void()>& pump)
 {
     using Prop = EventLane::Prop;

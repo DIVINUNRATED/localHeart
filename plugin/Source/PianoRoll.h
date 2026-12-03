@@ -26,7 +26,7 @@ public:
 
     // Géométrie / vue
     static constexpr int keysW = 70;
-    int rowH = 14;
+    int rowH = 18;               // assez haut pour lire le nom des notes
     double zoomX = 1.0;          // 1 = la boucle tient dans la largeur visible
     int fitWidth = 900;          // largeur visible (donnée par l'éditeur)
     double pxPerBeat() const;

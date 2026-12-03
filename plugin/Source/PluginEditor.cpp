@@ -427,8 +427,14 @@ LocalHeartEditor::LocalHeartEditor (LocalHeartProcessor& p)
     setResizeLimits (1060, 640, 2800, 1800);
     setSize (1280, 800);
 
-    viewport.setViewPosition (0, pianoRoll.pitchToY (86));
     applyUiSettings();
+    {
+        // La vue s'ouvre centrée sur les notes de la piste (autour de C5 si elle est vide)
+        int lo = 127, hi = 0;
+        for (auto& [id, n] : proc.getTrack().notes) { lo = juce::jmin (lo, n.pitch); hi = juce::jmax (hi, n.pitch); }
+        const int centre = lo <= hi ? (lo + hi) / 2 : 72;
+        viewport.setViewPosition (0, juce::jmax (0, pianoRoll.pitchToY (centre) - viewport.getHeight() / 2));
+    }
     refresh();
     startTimerHz (30);
 }

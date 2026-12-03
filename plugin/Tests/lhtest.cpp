@@ -117,6 +117,11 @@ int main (int argc, char** argv)
         proc->setStateInformation (s.toRawUTF8(), (int) s.getNumBytesAsUTF8());
     }
 
+    if (args.contains ("--notes-snapshot"))
+    {
+        controltest::notesSnapshot (dynamic_cast<LocalHeartProcessor&> (*proc), arg (args, "--notes-snapshot"), [] { pumpMessages(); });
+        return 0;
+    }
     // Test de la piste Control : souris et son  (--control-test)
     if (args.contains ("--control-test"))
         return controltest::run (dynamic_cast<LocalHeartProcessor&> (*proc), arg (args, "--control-snapshot"), [] { pumpMessages(); });

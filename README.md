@@ -2,6 +2,18 @@
 
 Bosser à plusieurs sur les mêmes pistes, chacun dans son FL Studio, en direct.
 
+## Installer sur Windows
+
+1. Télécharge **[localHeart-Setup.exe](https://github.com/DIVINUNRATED/localHeart/releases/latest/download/localHeart-Setup.exe)**. Pas besoin du bouton vert *Code* : il ne donne que le code source.
+2. Ferme FL Studio, puis lance le fichier. Si Windows affiche « Windows a protégé votre ordinateur » (l'installateur n'est pas signé) : **Informations complémentaires**, puis **Exécuter quand même**.
+3. Ouvre FL : *Options → Manage plugins → Find more plugins*.
+4. Ajoute **localHeart** dans le Channel Rack, comme un instrument.
+5. Colle le code de la room, puis **Rejoindre**.
+
+Pour mettre à jour : même lien, même installateur.
+
+## Ce que ça fait
+
 - **Piano roll partagé** : chacun dessine, déplace et efface des notes, et l'autre le voit tout de suite. On voit aussi **la souris de l'autre**, avec son nom.
 - **Rack partagé** (1 instrument + 4 effets par piste) : quand quelqu'un charge un plugin ou tourne un bouton, ça arrive chez l'autre.
 - **Plugins que tu n'as pas** : le son est calculé chez celui qui les a, puis envoyé à l'autre. Pendant la lecture, il est calé pile sur ton FL, donc **sans latence ressentie**.
@@ -76,13 +88,7 @@ Le serveur (lancé avec `lancer-serveur.command`) doit tourner sur ton Mac. Son 
 
 ### 1. Toi (Mac) : lancer le serveur
 
-Double-clique **`lancer-serveur.command`**. Une adresse s'affiche, du genre :
-
-```
-wss://quelque-chose.ngrok-free.dev
-```
-
-Envoie-la à ton pote. **Laisse la fenêtre ouverte** pendant toute la session.
+Double-clique **`lancer-serveur.command`** et **laisse la fenêtre ouverte** pendant toute la session. L'adresse est déjà réglée dans le plugin.
 
 ### 2. Toi (Mac) : ouvrir le plugin dans FL
 
@@ -90,25 +96,12 @@ Le plugin est **déjà installé** sur ton Mac (VST3 + AU).
 
 1. Dans FL : *Options → Manage plugins → Find more plugins*, pour que FL voie **localHeart**.
 2. Ajoute **localHeart** dans le Channel Rack, comme un instrument.
-3. Dans le plugin :
-   - **Serveur** : l'adresse `wss://…`
-   - **Salon** : un nom commun, par exemple `studio`
-   - **Pseudo** : ton nom
-   - puis clique **Connecter**.
+3. Mets ton pseudo, clique **Créer une room** et envoie le code à ton pote.
 4. Clique **Scanner mes plugins**, une seule fois. Ça peut prendre quelques minutes. *Sauvegarde ton projet avant* : un plugin mal fichu peut faire planter le scan.
 
 ### 3. Ton pote (Windows) : installer le plugin
 
-Le plugin doit être compilé sur Windows. Deux options :
-
-**A. Il le compile lui-même** (environ 30 min la première fois)
-1. Installer **Visual Studio 2022 Build Tools** en cochant « Développement Desktop en C++ », puis **CMake** et **Git**.
-2. Copier le dossier `localHeart/plugin` sur son PC et double-cliquer **`build-windows.bat`**.
-3. Copier `localHeart.vst3` (le chemin s'affiche à la fin) dans `C:\Program Files\Common Files\VST3`.
-
-**B. GitHub le compile pour vous** : mettez le dossier `localHeart` sur un dépôt GitHub (privé, c'est très bien). Le fichier `.github/workflows/build.yml` compile la version Windows et la version Mac automatiquement. Le VST3 se télécharge ensuite dans l'onglet *Actions*.
-
-Ensuite, même étape 2 que toi, avec la même adresse et le même salon.
+Voir [Installer sur Windows](#installer-sur-windows), puis il entre le code de la room.
 
 ### 4. Bosser ensemble
 

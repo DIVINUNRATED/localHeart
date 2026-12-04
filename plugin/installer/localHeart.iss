@@ -37,3 +37,5 @@ fr.FinishedLabel=localHeart est installé.%n%nDans FL Studio : Options > Manage 
 
 [Files]
 Source: "..\..\build\localHeart_artefacts\Release\VST3\localHeart.vst3\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+; Attend la fermeture de FL puis lance l'installateur de la version suivante (mise à jour automatique)
+Source: "..\..\build\Release\localHeart-update.exe"; DestDir: "{app}\Contents\Resources"; Flags: ignoreversion

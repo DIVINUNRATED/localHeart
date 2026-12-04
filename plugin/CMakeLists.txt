@@ -1,5 +1,10 @@
 cmake_minimum_required(VERSION 3.22)
-project(localHeart VERSION 0.1.0 LANGUAGES C CXX)
+# Numéro de version : donné par GitHub Actions (0.3.x). 0.1.0 = compilé à la main, jamais mis à jour tout seul.
+set(LH_VERSION "$ENV{LH_VERSION}")
+if(NOT LH_VERSION)
+    set(LH_VERSION 0.1.0)
+endif()
+project(localHeart VERSION ${LH_VERSION} LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -22,7 +27,8 @@ set(LH_FORMATS VST3)
 set(LH_COPY FALSE) # sous Windows, copier dans Program Files demande les droits admin
 if(APPLE)
     list(APPEND LH_FORMATS AU)
-    set(LH_COPY TRUE)
+    option(LH_INSTALL "Copier le plugin dans ~/Library après la compilation" ON)
+    set(LH_COPY ${LH_INSTALL})
 endif()
 
 juce_add_plugin(localHeart
@@ -61,6 +67,7 @@ target_sources(localHeart PRIVATE
     Source/Modular.cpp
     Source/SoundDesign.cpp
     Source/Session.cpp
+    Source/Updater.cpp
     Source/PluginLibrary.cpp
     Source/LoopRenderer.cpp)
 
@@ -71,6 +78,13 @@ elseif(WIN32)
     target_sources(localHeart PRIVATE Source/WebSocketClient_win.cpp)
     target_compile_options(localHeart PRIVATE /utf-8)
     target_link_libraries(localHeart PRIVATE winhttp)
+
+    # Petit programme qui attend la fermeture de FL puis lance l'installateur de la nouvelle version
+    add_executable(localHeart-update WIN32 Tools/update_win.cpp)
+    target_compile_options(localHeart-update PRIVATE /utf-8)
+    target_compile_definitions(localHeart-update PRIVATE UNICODE _UNICODE)
+    target_link_libraries(localHeart-update PRIVATE rstrtmgr shell32 user32)
+    set_target_properties(localHeart-update PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/$<CONFIG>")
 endif()
 
 target_compile_definitions(localHeart PUBLIC
@@ -86,6 +100,7 @@ target_link_libraries(localHeart
         lh_assets
         juce::juce_audio_utils
         juce::juce_audio_processors
+        juce::juce_cryptography
         juce::juce_gui_extra
     PUBLIC
         juce::juce_recommended_config_flags

@@ -15,6 +15,8 @@ jobs:
       matrix:
         os: [macos-latest, windows-latest]
     runs-on: ${{ matrix.os }}
+    env:
+      LH_VERSION: 0.3.${{ github.run_number }}   # version inscrite dans le plugin
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -25,7 +27,7 @@ jobs:
         run: cmake -S plugin -B build -DCMAKE_BUILD_TYPE=Release -DLH_BUILD_TESTS=ON
 
       - name: Build
-        run: cmake --build build --config Release --target localHeart_VST3 lhtest
+        run: cmake --build build --config Release --target localHeart_VST3 lhtest ${{ runner.os == 'Windows' && 'localHeart-update' || 'localHeart_AU' }}
 
       - name: Test (2 participants, room avec code)
         shell: bash
@@ -59,12 +61,34 @@ jobs:
       - name: Installateur Windows
         if: runner.os == 'Windows'
         shell: pwsh
-        env:
-          LH_VERSION: 0.3.${{ github.run_number }}
         run: |
           choco upgrade innosetup -y --no-progress
           & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" plugin\installer\localHeart.iss
           if ($LASTEXITCODE -ne 0) { exit 1 }
+
+      - name: Paquet Mac (VST3 + Audio Unit)
+        if: runner.os == 'macOS'
+        run: |
+          mkdir -p dist/paquet
+          ditto build/localHeart_artefacts/Release/VST3/localHeart.vst3 dist/paquet/localHeart.vst3
+          ditto build/localHeart_artefacts/Release/AU/localHeart.component dist/paquet/localHeart.component
+          for b in dist/paquet/*; do codesign --force --sign - "$b"; codesign --verify --strict "$b"; done
+          ditto -c -k --norsrc dist/paquet dist/localHeart-Mac.zip
+
+      - name: Test (mise à jour automatique)
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = Windows ]; then
+            bash plugin/Tests/ci/update.sh build/lhtest_artefacts/Release/lhtest.exe dist/localHeart-Setup.exe "$LH_VERSION" build/Release/localHeart-update.exe
+          else
+            bash plugin/Tests/ci/update.sh build/lhtest_artefacts/Release/lhtest dist/localHeart-Mac.zip "$LH_VERSION"
+          fi
+
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'macOS'
+        with:
+          name: localHeart-Mac
+          path: dist/localHeart-Mac.zip
 
       - uses: actions/upload-artifact@v4
         if: runner.os == 'Windows'
@@ -87,11 +111,27 @@ jobs:
         with:
           name: localHeart-Setup
           path: dist
+      - uses: actions/download-artifact@v4
+        continue-on-error: true   # build Mac raté : la version sort quand même pour Windows
+        with:
+          name: localHeart-Mac
+          path: dist
       - name: Publier la release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           TAG="v0.3.${{ github.run_number }}"
-          gh release create "$TAG" dist/localHeart-Setup.exe \
+          # version.json : ce que les plugins déjà installés lisent pour se mettre à jour
+          python3 - "0.3.${{ github.run_number }}" <<'PY'
+          import hashlib, json, os, sys
+          m = {"version": sys.argv[1]}
+          for system, name in (("windows", "localHeart-Setup.exe"), ("mac", "localHeart-Mac.zip")):
+              path = "dist/" + name
+              if os.path.exists(path):
+                  m[system] = {"file": name, "sha256": hashlib.sha256(open(path, "rb").read()).hexdigest()}
+          json.dump(m, open("dist/version.json", "w"), indent=2)
+          print(json.dumps(m, indent=2))
+          PY
+          gh release create "$TAG" $(ls dist/localHeart-Setup.exe dist/localHeart-Mac.zip dist/version.json 2>/dev/null) \
             --repo "${{ github.repository }}" --title "localHeart $TAG" --latest \
             --notes "Installateur Windows : télécharge **localHeart-Setup.exe**, double-clique, puis dans FL Studio : Options > Manage plugins > Find more plugins."

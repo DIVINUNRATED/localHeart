@@ -123,6 +123,7 @@ Session::Session()
     name = settings->getValue ("name", juce::SystemStats::getFullUserName().upToFirstOccurrenceOf (" ", false, false));
     if (name.isEmpty()) name = "Moi";
     live = settings->getBoolValue ("live", false);
+    autoUpdate = settings->getBoolValue ("autoUpdate", true);
 
     // Variables d'environnement (utiles pour les tests)
     auto env = [] (const char* k) { return juce::SystemStats::getEnvironmentVariable (k, {}); };
@@ -338,6 +339,20 @@ void Session::sendMode()
     o->setProperty ("live", live);
     o->setProperty ("lock", locked);
     sendMessage (juce::var (o));
+}
+
+void Session::beginUpdates()
+{
+    if (autoUpdate && juce::SystemStats::getEnvironmentVariable ("LOCALHEART_SERVER", {}).isEmpty())   // pas pendant les tests
+        updater.begin();
+}
+
+void Session::setAutoUpdate (bool on)
+{
+    autoUpdate = on;
+    settings->setValue ("autoUpdate", on);
+    settings->saveIfNeeded();
+    updater.setEnabled (on);
 }
 
 void Session::setLive (bool on)

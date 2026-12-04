@@ -86,6 +86,8 @@ private:
     juce::Image logoGreen;
     void paintTabs (juce::Graphics&);
     void paintStatusBar (juce::Graphics&);
+    juce::Rectangle<int> updateArea;                // « nouvelle version prête », vide sinon
+    juce::String updateText() const;
     int sideTab = 0;
 
     SharedPianoRoll pianoRoll;

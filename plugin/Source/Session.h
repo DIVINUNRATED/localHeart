@@ -6,6 +6,7 @@
 #include <set>
 #include "WebSocketClient.h"
 #include "OpQueue.h"
+#include "Updater.h"
 
 namespace lh
 {
@@ -198,6 +199,12 @@ public:
     /** Supprime une piste pour toute la room. 'renamedTo' : elle a seulement changé de nom. */
     void deleteTrack (const juce::String& id, const juce::String& renamedTo = {});
 
+    //== Mises à jour =============================================================
+    Updater& getUpdater()                                   { return updater; }
+    bool isAutoUpdate() const                               { return autoUpdate; }
+    void setAutoUpdate (bool);
+    void beginUpdates();   // à l'ouverture de l'interface
+
     //== Écoute en direct =========================================================
     bool isLive() const                                     { return live; }
     void setLive (bool);
@@ -293,6 +300,8 @@ private:
     juce::uint32 lastPresenceMs = 0;
 
     std::unique_ptr<juce::PropertiesFile> settings;
+    Updater updater { Updater::Config::standard() };
+    bool autoUpdate = true;
 
     JUCE_DECLARE_NON_COPYABLE (Session)
 };

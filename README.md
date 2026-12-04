@@ -10,7 +10,12 @@ Bosser à plusieurs sur les mêmes pistes, chacun dans son FL Studio, en direct.
 4. Ajoute **localHeart** dans le Channel Rack, comme un instrument.
 5. Colle le code de la room, puis **Rejoindre**.
 
-Pour mettre à jour : même lien, même installateur.
+## Mises à jour
+
+À partir de la v0.3.20, **le plugin se met à jour tout seul** (Windows et Mac). Il télécharge la nouvelle version en arrière-plan, l'indique en bas de la fenêtre, et l'installe quand tu fermes FL. Sous Windows, il faut cliquer sur **OK** puis accepter la demande d'autorisation.
+
+- Pour couper ou remettre : **Réglages**, en haut à droite du plugin.
+- Tu as une version plus ancienne ? Installe la nouvelle une dernière fois avec le lien ci-dessus.
 
 ## Ce que ça fait
 

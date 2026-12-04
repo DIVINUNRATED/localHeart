@@ -1,4 +1,5 @@
 #include "PluginLibrary.h"
+#include <set>
 
 #if JUCE_MAC
  #include <AudioToolbox/AudioToolbox.h>
@@ -70,6 +71,11 @@ void PluginLibrary::quickScan()
 
    #if JUCE_MAC
     // Audio Units : le registre de macOS donne nom, fabricant et type sans charger le plugin.
+    // Ceux qu'on connaît déjà, rangés une fois pour toutes : avec 1500 plugins, comparer chacun à toute la liste prenait des secondes.
+    std::set<juce::String> known;
+    for (auto& k : knownList.getTypes())
+        if (k.pluginFormatName == "AudioUnit") known.insert (k.fileOrIdentifier);
+
     AudioComponent comp = nullptr;
     for (;;)
     {
@@ -91,7 +97,7 @@ void PluginLibrary::quickScan()
                            + osTypeString (cd.componentManufacturer);
         d.uniqueId = d.deprecatedUid = ((int) cd.componentType) ^ ((int) cd.componentSubType) ^ ((int) cd.componentManufacturer);
 
-        if (knownList.getTypeForIdentifierString (d.createIdentifierString()) != nullptr)
+        if (known.count (d.fileOrIdentifier) != 0)
             continue;
 
         CFStringRef cfName = nullptr;

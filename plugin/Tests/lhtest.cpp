@@ -101,6 +101,28 @@ int main (int argc, char** argv)
     if (args.contains ("--register-dls"))
         return registerDls();
 
+    // Mise à jour automatique, depuis un faux GitHub local (voir Tests/ci/update.sh)
+    if (args.contains ("--update-test"))
+    {
+        lh::Updater::Config c;
+        c.current = arg (args, "--from", "0.2.5");
+        c.manifestUrl = arg (args, "--update-test") + "/latest/version.json";
+        c.filesUrl = arg (args, "--update-test") + "/v%V%/";
+        c.workDir = juce::File (arg (args, "--work"));
+        c.bundle = juce::File (arg (args, "--bundle"));
+        c.helper = juce::File (arg (args, "--helper", "/rien"));
+        c.quiet = true;
+        lh::Updater u (c);
+        u.begin();
+        using S = lh::Updater::State;
+        for (int i = 0; i < 600 && (u.getState() == S::idle || u.getState() == S::checking || u.getState() == S::downloading); ++i)
+            juce::Thread::sleep (100);
+        std::cout << "ETAT " << (int) u.getState() << " " << u.describe() << std::endl;
+        if (args.contains ("--cancel")) u.setEnabled (false);
+        juce::Thread::sleep (arg (args, "--hold", "0").getIntValue() * 1000);
+        return 0;
+    }
+
     if (args.contains ("--mix-test"))
         return mixtest::run ([] { pumpMessages(); });
 

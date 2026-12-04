@@ -74,8 +74,8 @@ namespace
         return p;
     }
 
-    // Petite fenêtre pour changer l'adresse du serveur
-    struct ServerSettings final : public juce::Component
+    // Petite fenêtre : adresse du serveur et mises à jour
+    struct ServerSettings final : public juce::Component, private juce::Timer
     {
         ServerSettings (lh::Session& se) : session (se)
         {
@@ -89,7 +89,22 @@ namespace
             reset.onClick = [this] { edit.setText (lh::Session::defaultServer, false); };
             addAndMakeVisible (ok);
             addAndMakeVisible (reset);
-            setSize (440, 110);
+            autoBtn.setClickingTogglesState (true);
+            autoBtn.setToggleState (se.isAutoUpdate(), juce::dontSendNotification);
+            autoBtn.setColour (juce::TextButton::buttonOnColourId, text);
+            autoBtn.onClick = [this] { session.setAutoUpdate (autoBtn.getToggleState()); tick(); };
+            addAndMakeVisible (autoBtn);
+            pageBtn.onClick = [] { juce::URL (lh::Updater::releasePage).launchInDefaultBrowser(); };
+            addAndMakeVisible (pageBtn);
+            setSize (440, 210);
+            tick();
+            startTimerHz (4);
+        }
+        void timerCallback() override { tick(); }
+        void tick()
+        {
+            autoBtn.setButtonText (autoBtn.getToggleState() ? u8 ("Automatiques : oui") : u8 ("Automatiques : non"));
+            if (const auto d = session.getUpdater().describe(); d != updateLine) { updateLine = d; repaint(); }
         }
         void paint (juce::Graphics& g) override
         {
@@ -97,6 +112,10 @@ namespace
             g.setColour (dim);
             g.setFont (caps (11.0f));
             g.drawText ("ADRESSE DU SERVEUR", 14, 10, 300, 18, juce::Justification::centredLeft);
+            g.drawText (u8 ("MISES À JOUR"), 14, 116, 300, 18, juce::Justification::centredLeft);
+            g.setColour (text);
+            g.setFont (font (13.0f));
+            g.drawFittedText (updateLine, 14, 136, getWidth() - 28, 20, juce::Justification::centredLeft, 1, 0.8f);
         }
         void resized() override
         {
@@ -104,12 +123,19 @@ namespace
             r.removeFromTop (20);
             edit.setBounds (r.removeFromTop (30));
             r.removeFromTop (8);
-            ok.setBounds (r.removeFromRight (80));
-            r.removeFromRight (8);
-            reset.setBounds (r.removeFromRight (120));
+            auto row = r.removeFromTop (30);
+            ok.setBounds (row.removeFromRight (80));
+            row.removeFromRight (8);
+            reset.setBounds (row.removeFromRight (120));
+            auto u = getLocalBounds().reduced (14).removeFromBottom (30);
+            autoBtn.setBounds (u.removeFromLeft (170));
+            u.removeFromLeft (8);
+            pageBtn.setBounds (u.removeFromLeft (190));
         }
         lh::Session& session;
         juce::TextEditor edit;
+        juce::String updateLine;
+        juce::TextButton autoBtn, pageBtn { u8 ("Page de téléchargement") };
         juce::TextButton ok { "OK" }, reset { u8 ("Par d\xc3\xa9" "faut") };
     };
 }
@@ -216,8 +242,8 @@ LocalHeartEditor::LocalHeartEditor (LocalHeartProcessor& p)
     lockBtn.onClick = [this] { toggleLock(); };
     addAndMakeVisible (liveBtn);
     addAndMakeVisible (lockBtn);
-    settingsBtn.setButtonText ("Serveur");
-    settingsBtn.setTooltip ("Adresse du serveur localHeart");
+    settingsBtn.setButtonText (u8 ("Réglages"));
+    settingsBtn.setTooltip (u8 ("Adresse du serveur et mises à jour"));
     settingsBtn.onClick = [this] { showServerSettings(); };
     customizeBtn.setButtonText ("Interface");
     customizeBtn.setTooltip (u8 ("Personnaliser : couleur, arri\xc3\xa8re-plan, craquelures, place des outils"));
@@ -448,6 +474,7 @@ LocalHeartEditor::LocalHeartEditor (LocalHeartProcessor& p)
     }
     refresh();
     startTimerHz (30);
+    s.beginUpdates();
 }
 
 LocalHeartEditor::~LocalHeartEditor()
@@ -630,12 +657,23 @@ void LocalHeartEditor::paintTabs (juce::Graphics& g)
     }
 }
 
+juce::String LocalHeartEditor::updateText() const
+{
+    auto& u = proc.getSession().getUpdater();
+    if (u.getState() == lh::Updater::State::ready)  return "V" + u.getNewVersion() + u8 (" PRÊTE : FERME FL POUR L'INSTALLER");
+    if (u.getState() == lh::Updater::State::manual) return "V" + u.getNewVersion() + u8 (" DISPONIBLE : CLIQUE ICI");
+    return {};
+}
+
 void LocalHeartEditor::paintStatusBar (juce::Graphics& g)
 {
     // Barre d'état : [ BPM ] [ piste + position de lecture ] [ ROOM ]  (comme HP / barre / AP)
     auto b = statusBarArea.reduced (14, 6);
     auto left = b.removeFromLeft (150);
     auto right = b.removeFromRight (230);
+    updateArea = {};
+    const auto news = updateText();
+    if (news.isNotEmpty()) { b.removeFromRight (10); updateArea = b.removeFromRight (juce::jmin (300, b.getWidth() / 2)); }
     b = b.reduced (10, 0);
     auto box = [&] (juce::Rectangle<int> r)
     {
@@ -645,6 +683,14 @@ void LocalHeartEditor::paintStatusBar (juce::Graphics& g)
         g.drawRect (r, 1);
     };
     auto& s = proc.getSession();
+    if (news.isNotEmpty())
+    {
+        g.setColour (text);
+        g.fillRect (updateArea);
+        g.setColour (bg);
+        g.setFont (caps (15.0f));
+        g.drawFittedText (news, updateArea.reduced (8, 0), juce::Justification::centred, 1, 0.7f);
+    }
     box (left);
     g.setColour (text);
     g.setFont (caps (15.0f));
@@ -682,6 +728,14 @@ void LocalHeartEditor::paintOverChildren (juce::Graphics& g)
 
 void LocalHeartEditor::mouseDown (const juce::MouseEvent& e)
 {
+    if (updateArea.contains (e.getPosition()))
+    {
+        if (proc.getSession().getUpdater().getState() == lh::Updater::State::manual)
+            juce::URL (lh::Updater::releasePage).launchInDefaultBrowser();
+        else
+            showServerSettings();
+        return;
+    }
     for (int i = 0; i < 3; ++i)
         if (tabRects[(size_t) i].contains (e.getPosition()))
         {
@@ -972,6 +1026,8 @@ void LocalHeartEditor::refresh()
                                       : lib.getScanText().isNotEmpty() ? lib.getScanText()
                                       : juce::String (lib.getNumKnown()) + " plugins",
                      juce::dontSendNotification);
+
+    if (updateText().isNotEmpty() == updateArea.isEmpty()) repaint (statusBarArea);
 
     pianoRoll.updateSize();
 

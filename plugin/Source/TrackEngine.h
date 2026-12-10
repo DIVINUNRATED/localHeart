@@ -102,7 +102,7 @@ public:
     //== TrackListener =============================================================
     juce::String getTrackId() const override { return id; }
     void trackChanged (const Change&) override;
-    void renderJob (const juce::String& forUser, double bpm, double sampleRate, const juce::var& priv) override;
+    void renderJob (const juce::String& forUser, double bpm, double sampleRate, const juce::var& priv, const juce::var& play) override;
     void renderData (const juce::var& header, const char* pcm, size_t bytes) override;
     void rendererInfo (const juce::String& userId, const juce::String& userName) override;
     void sessionOnline() override                 { updateAvailability (true); }
@@ -159,6 +159,8 @@ private:
     std::atomic<bool> regionOn { false };
     std::atomic<double> regionStart { 0.0 }, regionLen { 4.0 };
     double requestedBpm = 0.0;
+    juce::String requestedPlay;
+    juce::String playKey() const;                   // pattern / playlist demandé aux autres (plugin absent)
     int privateCountdown = -1;                    // Lock in : notes privées à faire calculer par l'autre
     std::atomic<bool> needAvailRefresh { false };
 

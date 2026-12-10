@@ -24,12 +24,15 @@ public:
     void mouseDrag (const juce::MouseEvent&) override;
     void mouseUp (const juce::MouseEvent&) override;
     void mouseDoubleClick (const juce::MouseEvent&) override;
+    void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
+    void mouseMagnify (const juce::MouseEvent&, float) override;
 private:
     double beatAt (int x) const;
     LocalHeartProcessor& proc;
     SharedPianoRoll& roll;
     double dragA = 0.0, dragB = 0.0;
-    bool dragging = false;
+    bool dragging = false, looping = false, panning = false;
+    int panStartX = 0, panStartView = 0;
 };
 
 //==============================================================================

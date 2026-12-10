@@ -69,7 +69,14 @@ target_sources(localHeart PRIVATE
     Source/Session.cpp
     Source/Updater.cpp
     Source/PluginLibrary.cpp
-    Source/LoopRenderer.cpp)
+    Source/LoopRenderer.cpp
+    Source/Workspace.cpp
+    Source/Playlist.cpp
+    Source/ChannelRack.cpp
+    Source/Bars.cpp
+    Source/RollPanel.cpp
+    Source/InstrumentPanel.cpp
+    Source/SettingsPanel.cpp)
 
 if(APPLE)
     target_sources(localHeart PRIVATE Source/WebSocketClient_mac.mm)

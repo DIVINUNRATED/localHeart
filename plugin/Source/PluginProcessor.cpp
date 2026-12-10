@@ -113,8 +113,7 @@ bool LocalHeartProcessor::enginePlays (const juce::String& id) const
 
 bool LocalHeartProcessor::engineRegion (double& start, double& length) const
 {
-    auto* t = session->getTrack (trackId);
-    if (! regionOn || t == nullptr || regionStart + regionLen > t->loopBeats + 1.0e-6) return false;
+    if (! regionOn || regionStart + regionLen > playLength() + 1.0e-6) return false;
     start = regionStart;
     length = regionLen;
     return true;
@@ -167,6 +166,7 @@ void LocalHeartProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::
             if (auto p = pos->getPpqPosition()) ppq = *p;
             if (auto b = pos->getBpm()) bpm = *b;
         }
+    hostBpm = bpm;
 
     // Position propre à localHeart : elle avance en continu pendant la lecture.
     // FL renvoie sa position au début à chaque tour de pattern (souvent 1 mesure) :
@@ -181,9 +181,35 @@ void LocalHeartProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::
     transportWasPlaying = playing;
     localPlaying = playing;
 
-    // Écoute en direct : FL est à l'arrêt ici, mais un autre a lancé la lecture
+    // Transport de localHeart (bouton Lecture, barre d'espace) : seulement quand FL est à l'arrêt
     auto* head = getPlayHead();
-    if (! playing && followOn.load())
+    {
+        const auto cmd = session->getTransportCmd();
+        if (cmd.serial != transportSerial)
+        {
+            transportSerial = cmd.serial;
+            internalPlaying = cmd.playing;
+            internalPos = cmd.pos;
+        }
+    }
+    if (playing && internalPlaying)
+    {
+        internalPlaying = false;                       // FL reprend la main
+    }
+    if (! playing && internalPlaying)
+    {
+        const double sb = session->getSharedBpm();
+        bpm = sb > 0.0 ? sb : hostBpm;
+        playing = true;
+        ppq = internalPos;
+        internalPos += n * bpm / (60.0 * currentSampleRate);
+        followHead.ppq = ppq;
+        followHead.bpm = bpm;
+        followHead.sr = currentSampleRate;
+        head = &followHead;
+    }
+    // Écoute en direct : FL est à l'arrêt ici, mais un autre a lancé la lecture
+    else if (! playing && followOn.load())
     {
         const double fb = followBpm.load();
         if (const int q = followSeq.load(); q != followSeen)
@@ -207,6 +233,23 @@ void LocalHeartProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::
     playingNow = playing;
     ppqNow = ppq;
     bpmNow = bpm;
+    if (session->isMainInstance (this))
+        session->shownPos = playing ? ppq : session->getTransportCmd().pos;
+
+    // Enregistrement : notes jouées pendant la lecture, posées dans le pattern
+    if (playing && session->isRecording() && ! midi.isEmpty())
+    {
+        const double bps = bpm / (60.0 * currentSampleRate);
+        for (const auto m : midi)
+        {
+            const auto msg = m.getMessage();
+            if (! msg.isNoteOnOrOff()) continue;
+            const auto w = recFifo.write (1);
+            const RecEv ev { msg.isNoteOn(), msg.getNoteNumber(), (int) msg.getVelocity(), ppq + m.samplePosition * bps };
+            if (w.blockSize1 > 0) recBuf[(size_t) w.startIndex1] = ev;
+            else if (w.blockSize2 > 0) recBuf[(size_t) w.startIndex2] = ev;
+        }
+    }
 
     // Notes venues de FL ou du clavier : pour la piste ouverte, et pour ceux qui écoutent en direct
     if (wantMidiOut.load() && ! midi.isEmpty())
@@ -230,15 +273,49 @@ void LocalHeartProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::
         for (auto* e : audioEngines)
             e->process (buffer, n, t, e == audioCurrent ? midi : noMidi, scratch);
     }
+    if (session->isMainInstance (this))
+        renderMetronome (buffer, n, playing && session->isMetronomeOn() ? ppq : -1.0, bpm);
     midi.clear();
+}
+
+void LocalHeartProcessor::renderMetronome (juce::AudioBuffer<float>& buffer, int n, double ppq, double bpm)
+{
+    const double bps = bpm / (60.0 * currentSampleRate);
+    if (ppq < 0.0) { lastClickBeat = -1; if (click.left <= 0) return; }
+    auto* l = buffer.getWritePointer (0);
+    auto* r = buffer.getWritePointer (1);
+    for (int i = 0; i < n; ++i)
+    {
+        if (ppq >= 0.0)
+        {
+            const auto beat = (juce::int64) std::floor (ppq + i * bps + 1.0e-9);
+            if (beat != lastClickBeat)
+            {
+                if (lastClickBeat >= 0 || std::abs ((ppq + i * bps) - (double) beat) < 0.02)
+                {
+                    const bool bar = beat % 4 == 0;
+                    click = { (int) (currentSampleRate * 0.035), 0.0, bar ? 1760.0 : 1320.0, bar ? 0.42f : 0.28f };
+                }
+                lastClickBeat = beat;
+            }
+        }
+        if (click.left > 0)
+        {
+            const float env = (float) click.left / (float) (currentSampleRate * 0.035);
+            const float v = click.amp * env * env * (float) std::sin (click.phase);
+            click.phase += juce::MathConstants<double>::twoPi * click.freq / currentSampleRate;
+            --click.left;
+            l[i] += v;
+            r[i] += v;
+        }
+    }
 }
 
 //==============================================================================
 void LocalHeartProcessor::setRegion (double start, double len, bool on)
 {
-    const double L = getTrack().loopBeats;
-    start = juce::jlimit (0.0, juce::jmax (0.0, L - 0.25), start);
-    len = juce::jlimit (0.25, L - start, len);
+    start = juce::jlimit (0.0, 16384.0, start);             // la boucle peut dépasser la fin : pas de limite
+    len = juce::jlimit (0.25, 4096.0, len);
     regionStart = start;
     regionLen = len;
     regionOn = on;
@@ -246,34 +323,243 @@ void LocalHeartProcessor::setRegion (double start, double len, bool on)
     sendChangeMessage();
 }
 
+double LocalHeartProcessor::playLength() const
+{
+    return session->isSongMode() ? session->songLength() : session->patternLength (session->getCurrentPattern());
+}
+
 double LocalHeartProcessor::getDisplayBeat() const
 {
-    const double ppq = ppqNow.load();
+    const double ppq = isPlaying() ? ppqNow.load() : session->getTransportCmd().pos;
     if (regionOn)
         return regionStart + std::fmod (std::fmod (ppq, regionLen) + regionLen, regionLen);
-    const double L = current->loopBeatsNow();
+    const double L = playLength();
     return std::fmod (std::fmod (ppq, L) + L, L);
 }
 
-void LocalHeartProcessor::insertNotes (const std::vector<lh::Note>& notes, double offset, double sourceBeats)
+double LocalHeartProcessor::getTempo() const
 {
-    // Agrandit la boucle si le MIDI est plus long (jusqu'à 8 mesures)
-    auto& t = getTrack();
-    const double needed = std::ceil ((offset + sourceBeats) / 4.0 - 1.0e-6) * 4.0;
-    if (needed > t.loopBeats + 1.0e-6)
+    const double sb = session->getSharedBpm();
+    return sb > 0.0 ? sb : (isHostPlaying() ? bpmNow.load() : hostBpm);
+}
+
+void LocalHeartProcessor::play()
+{
+    if (isHostPlaying()) return;                      // FL joue : c'est lui qui mène
+    const auto cmd = session->getTransportCmd();
+    session->transport (true, cmd.pos);
+}
+
+void LocalHeartProcessor::pause()
+{
+    if (isHostPlaying() || ! session->getTransportCmd().playing) return;
+    session->transport (false, getDisplayBeat());
+}
+
+void LocalHeartProcessor::stop()
+{
+    if (isHostPlaying()) return;
+    if (followOn.load() && ! session->getTransportCmd().playing) liveTransport (followFrom, false, 0.0, 0.0);
+    session->transport (false, regionOn ? regionStart : session->getStartMarker());
+}
+
+void LocalHeartProcessor::locate (double beat)
+{
+    beat = juce::jmax (0.0, beat);
+    session->setStartMarker (beat);
+    if (isHostPlaying()) return;
+    session->transport (session->getTransportCmd().playing, beat);
+}
+
+double LocalHeartProcessor::patternBeat() const
+{
+    const double b = getDisplayBeat();
+    if (! session->isSongMode()) return b;
+    const auto pat = session->getCurrentPattern();
+    for (auto& [id, c] : session->getClips())
+        if (c.pat == pat && b >= c.start && b < c.start + c.len) return b - c.start + c.offset;
+    return -1.0;
+}
+
+void LocalHeartProcessor::locatePattern (double b)
+{
+    if (session->isSongMode())
     {
-        double newLen = 4.0;
-        while (newLen < needed && newLen < 32.0) newLen *= 2.0;
-        setLoopBeats (newLen);
+        // En mode song : on va à cet endroit dans le clip de ce pattern le plus proche de la tête
+        const auto pat = session->getCurrentPattern();
+        const double now = getDisplayBeat();
+        const lh::Clip* best = nullptr;
+        auto dist = [now] (const lh::Clip& c) { return now < c.start ? c.start - now : now >= c.start + c.len ? now - c.start - c.len : 0.0; };
+        for (auto& [id, c] : session->getClips())
+            if (c.pat == pat && (best == nullptr || dist (c) < dist (*best))) best = &c;
+        if (best != nullptr && b >= best->offset && b < best->offset + best->len) { locate (best->start + b - best->offset); return; }
+        session->setSongMode (false);
     }
-    const double L = getTrack().loopBeats;
+    locate (b);
+}
+
+void LocalHeartProcessor::insertNotes (const std::vector<lh::Note>& notes, double offset, double)
+{
+    // Le pattern s'allonge tout seul : rien n'est coupé
+    beginEdit();
     for (auto n : notes)
     {
         n.start += offset;
-        if (n.start >= L - 1.0e-6) continue;
-        n.len = juce::jmin (n.len, L - n.start);
         n.id = session->newId();
         n.by = session->getMyId();
+        n.pat = session->getCurrentPattern();
+        setNote (n);
+    }
+    endEdit();
+}
+
+const std::map<juce::String, lh::Note>& LocalHeartProcessor::patternNotes()
+{
+    auto& t = getTrack();
+    const auto key = trackId + "|" + session->getCurrentPattern();
+    if (t.rev != patCacheRev || key != patCacheKey)
+    {
+        patCache.clear();
+        for (auto& [id, n] : t.notes)
+            if (n.pat == session->getCurrentPattern()) patCache.emplace (id, n);
+        patCacheRev = t.rev;
+        patCacheKey = key;
+    }
+    return patCache;
+}
+
+//==============================================================================
+// Annuler / rétablir
+void LocalHeartProcessor::beginEdit()
+{
+    if (editDepth++ == 0) closeStep();
+}
+
+void LocalHeartProcessor::endEdit()
+{
+    if (editDepth > 0 && --editDepth == 0) closeStep();
+}
+
+void LocalHeartProcessor::closeStep()
+{
+    if (openStep.empty()) return;
+    undoSteps.push_back (std::move (openStep));
+    openStep.clear();
+    if (undoSteps.size() > 200) undoSteps.erase (undoSteps.begin());
+}
+
+void LocalHeartProcessor::record (const juce::String& key, const juce::var& undoOp, const juce::var& redoOp)
+{
+    if (applyingUndo) return;
+    redoSteps.clear();
+    for (auto& c : openStep)
+        if (c.key == key) { c.redoOp = redoOp; return; }   // même élément dans la même étape : on garde l'état de départ
+    openStep.push_back ({ key, undoOp, redoOp });
+    if (editDepth == 0)
+        juce::MessageManager::callAsync ([safe = juce::WeakReference<LocalHeartProcessor> (this)]
+        {
+            if (safe != nullptr && safe->editDepth == 0) safe->closeStep();
+        });
+}
+
+bool LocalHeartProcessor::undo()
+{
+    closeStep();
+    if (undoSteps.empty()) return false;
+    auto step = std::move (undoSteps.back());
+    undoSteps.pop_back();
+    const juce::ScopedValueSetter<bool> g (applyingUndo, true);
+    for (auto it = step.rbegin(); it != step.rend(); ++it) session->submit (it->undoOp);
+    redoSteps.push_back (std::move (step));
+    sendChangeMessage();
+    return true;
+}
+
+bool LocalHeartProcessor::redo()
+{
+    closeStep();
+    if (redoSteps.empty()) return false;
+    auto step = std::move (redoSteps.back());
+    redoSteps.pop_back();
+    const juce::ScopedValueSetter<bool> g (applyingUndo, true);
+    for (auto& c : step) session->submit (c.redoOp);
+    undoSteps.push_back (std::move (step));
+    sendChangeMessage();
+    return true;
+}
+
+void LocalHeartProcessor::setClip (const lh::Clip& c)
+{
+    auto mk = [] (const lh::Clip* clip, const juce::String& id)
+    {
+        auto* o = new juce::DynamicObject();
+        o->setProperty ("type", clip != nullptr ? "clip_set" : "clip_del");
+        if (clip != nullptr) o->setProperty ("clip", clip->toVar());
+        else o->setProperty ("id", id);
+        return juce::var (o);
+    };
+    auto& clips = session->getClips();
+    auto it = clips.find (c.id);
+    record ("C|" + c.id, mk (it != clips.end() ? &it->second : nullptr, c.id), mk (&c, c.id));
+    session->setClip (c);
+}
+
+void LocalHeartProcessor::deleteClip (const juce::String& id)
+{
+    auto& clips = session->getClips();
+    auto it = clips.find (id);
+    if (it == clips.end()) return;
+    auto* u = new juce::DynamicObject(); u->setProperty ("type", "clip_set"); u->setProperty ("clip", it->second.toVar());
+    auto* r = new juce::DynamicObject(); r->setProperty ("type", "clip_del"); r->setProperty ("id", id);
+    record ("C|" + id, juce::var (u), juce::var (r));
+    session->deleteClip (id);
+}
+
+void LocalHeartProcessor::takeRecorded()
+{
+    const int ready = recFifo.getNumReady();
+    if (ready == 0) return;
+    const auto rd = recFifo.read (ready);
+    std::vector<RecEv> evs;
+    for (int i = 0; i < rd.blockSize1; ++i) evs.push_back (recBuf[(size_t) (rd.startIndex1 + i)]);
+    for (int i = 0; i < rd.blockSize2; ++i) evs.push_back (recBuf[(size_t) (rd.startIndex2 + i)]);
+
+    // Position dans le pattern : en mode Song, dans le clip du pattern en cours sous la tête de lecture
+    auto where = [this] (double ppq, double& beat)
+    {
+        if (! session->isSongMode())
+        {
+            const double L = session->patternLength (session->getCurrentPattern());
+            beat = regionOn ? regionStart + std::fmod (ppq, regionLen) : std::fmod (ppq, L);
+            return true;
+        }
+        const double S = session->songLength();
+        const double pos = regionOn ? regionStart + std::fmod (ppq, regionLen) : std::fmod (ppq, S);
+        for (auto& [id, c] : session->getClips())
+            if (c.pat == session->getCurrentPattern() && pos >= c.start && pos < c.start + c.len)
+            {
+                beat = pos - c.start + c.offset;
+                return true;
+            }
+        return false;
+    };
+
+    for (auto& e : evs)
+    {
+        double b = 0.0;
+        if (! where (e.beat, b)) continue;
+        if (e.on) { recHeld[e.pitch] = { b, e.vel }; continue; }
+        auto it = recHeld.find (e.pitch);
+        if (it == recHeld.end()) continue;
+        lh::Note n;
+        n.id = session->newId();
+        n.by = session->getMyId();
+        n.pitch = e.pitch;
+        n.start = it->second.first;
+        n.vel = juce::jlimit (1, 127, it->second.second);
+        n.len = b > n.start ? b - n.start : 0.25;
+        n.len = juce::jmax (1.0 / 32.0, n.len);
+        recHeld.erase (it);
         setNote (n);
     }
 }
@@ -320,6 +606,18 @@ void LocalHeartProcessor::openTrack (const juce::String& nameRaw)
     sendChangeMessage();
 }
 
+void LocalHeartProcessor::setChannelOf (const juce::String& track, float vol, float pan, float pitch, juce::int64 colour)
+{
+    auto* o = new juce::DynamicObject();
+    o->setProperty ("type", "chan_set");
+    o->setProperty ("track", track);
+    o->setProperty ("vol", vol);
+    o->setProperty ("pan", pan);
+    o->setProperty ("pitch", pitch);
+    if (colour >= 0) o->setProperty ("col", colour);
+    session->submit (juce::var (o));
+}
+
 void LocalHeartProcessor::setChannel (float vol, float pan, float pitch)
 {
     auto* o = new juce::DynamicObject();
@@ -331,21 +629,39 @@ void LocalHeartProcessor::setChannel (float vol, float pan, float pitch)
     session->submit (juce::var (o));
 }
 
-void LocalHeartProcessor::setNote (const lh::Note& n)
+void LocalHeartProcessor::setNote (const lh::Note& note)
 {
-    auto* o = new juce::DynamicObject();
-    o->setProperty ("type", "note_set");
-    o->setProperty ("track", trackId);
-    o->setProperty ("note", n.toVar());
-    session->submit (juce::var (o));
+    auto n = note;
+    auto& notes = getTrack().notes;
+    auto it = notes.find (n.id);
+    if (it == notes.end()) n.pat = session->getCurrentPattern();   // nouvelle note : dans le pattern en cours
+    else n.pat = it->second.pat;
+
+    auto mk = [this] (const lh::Note* x, const juce::String& id)
+    {
+        auto* o = new juce::DynamicObject();
+        o->setProperty ("type", x != nullptr ? "note_set" : "note_del");
+        o->setProperty ("track", trackId);
+        if (x != nullptr) o->setProperty ("note", x->toVar());
+        else o->setProperty ("id", id);
+        return juce::var (o);
+    };
+    record ("n|" + trackId + "|" + n.id, mk (it != notes.end() ? &it->second : nullptr, n.id), mk (&n, n.id));
+    session->submit (mk (&n, n.id));
 }
 
 void LocalHeartProcessor::deleteNote (const juce::String& noteId)
 {
+    auto& notes = getTrack().notes;
+    auto it = notes.find (noteId);
+    if (it == notes.end()) return;
+    auto* u = new juce::DynamicObject();
+    u->setProperty ("type", "note_set"); u->setProperty ("track", trackId); u->setProperty ("note", it->second.toVar());
     auto* o = new juce::DynamicObject();
     o->setProperty ("type", "note_del");
     o->setProperty ("track", trackId);
     o->setProperty ("id", noteId);
+    record ("n|" + trackId + "|" + noteId, juce::var (u), juce::var (o));
     session->submit (juce::var (o));
 }
 
@@ -505,8 +821,18 @@ void LocalHeartProcessor::timerCallback()
     if (auditionPitch >= 0 && now >= auditionEnd) auditionPitch = -1;
 
     syncEngines();
-    if (regionOn && regionStart + regionLen > getTrack().loopBeats + 1.0e-6)
-        setRegion (0.0, getTrack().loopBeats, false);          // la boucle a raccourci
+    if (session->isSongMode() != lastSongMode)
+    {
+        lastSongMode = session->isSongMode();                  // pattern <-> song : la boucle ne veut plus rien dire
+        if (regionOn) setRegion (regionStart, regionLen, false);
+    }
+    // Une note d'une autre piste allonge le pattern : toutes les pistes bouclent sur la nouvelle longueur
+    if (const double L = playLength(); std::abs (L - lastPlayLength) > 1.0e-9)
+    {
+        lastPlayLength = L;
+        for (auto& e : engines) e->trackChanged ({ lh::ChangeKind::song });
+    }
+    takeRecorded();
 
     // Le salon n'a pas encore de tempo : on lui donne celui de notre FL
     if (session->getStatus() == lh::Session::Status::online && session->getSharedBpm() <= 0.0 && bpmNow.load() > 0.0)
@@ -539,6 +865,7 @@ void LocalHeartProcessor::getStateInformation (juce::MemoryBlock& dest)
     for (auto& m : session->getMuted()) muted.add (m);
     o->setProperty ("others", others);
     o->setProperty ("muted", muted);
+    o->setProperty ("song", session->songToVar());              // patterns + playlist
     auto json = juce::JSON::toString (juce::var (o), true);
     dest.replaceAll (json.toRawUTF8(), json.getNumBytesAsUTF8());
 }
@@ -563,7 +890,102 @@ void LocalHeartProcessor::setStateInformation (const void* data, int size)
         for (auto& t : *others) restore (t, t.getProperty ("id", "").toString());
     if (auto* muted = v.getProperty ("muted", juce::var()).getArray())
         for (auto& m : *muted) session->setMuted (m.toString(), true);
+    // Patterns et playlist : seulement si la session n'en a pas déjà (la room a la priorité)
+    if (auto song = v.getProperty ("song", juce::var()); song.isObject() && session->isSongEmpty())
+        session->loadSong (song);
     tracksChanged();
+}
+
+//==============================================================================
+// Projet .lh4 : toutes les pistes (notes, plugins et leurs réglages), patterns, playlist, tempo
+juce::var LocalHeartProcessor::projectToVar()
+{
+    auto* o = new juce::DynamicObject();
+    o->setProperty ("format", "localHeart-project");
+    o->setProperty ("version", 1);
+    o->setProperty ("bpm", getTempo());
+    o->setProperty ("savedBy", session->getName());
+    o->setProperty ("savedAt", juce::Time::getCurrentTime().toISO8601 (true));
+    juce::Array<juce::var> tracks, muted;
+    for (auto& [id, t] : session->getTracks())
+    {
+        if (! t.hasContent()) continue;
+        lh::Track copy = t;
+        for (auto& e : engines)                       // réglages des plugins ouverts chez nous
+            if (e->track().id == id) e->captureStates (copy);
+        tracks.add (copy.toVar());
+    }
+    for (auto& m : session->getMuted()) muted.add (m);
+    o->setProperty ("tracks", tracks);
+    o->setProperty ("muted", muted);
+    o->setProperty ("song", session->songToVar());
+    return juce::var (o);
+}
+
+bool LocalHeartProcessor::saveProject (const juce::File& f)
+{
+    const auto json = juce::JSON::toString (projectToVar(), false);
+    f.getParentDirectory().createDirectory();
+    juce::TemporaryFile tmp (f);
+    if (! tmp.getFile().replaceWithText (json, false, false, "\n")) return false;
+    if (! tmp.overwriteTargetFileWithTemporary()) return false;
+    projectFile = f;
+    sendChangeMessage();
+    return true;
+}
+
+juce::String LocalHeartProcessor::loadProject (const juce::File& f)
+{
+    const auto v = juce::JSON::parse (f.loadFileAsString());
+    if (v.getProperty ("format", "").toString() != "localHeart-project") return juce::String::fromUTF8 ("Ce fichier n'est pas un projet localHeart (.lh4).");
+    auto* arr = v.getProperty ("tracks", juce::var()).getArray();
+    if (arr == nullptr) return juce::String::fromUTF8 ("Projet abîmé : pas de pistes.");
+
+    // Le projet remplace celui de la room (pour tout le monde)
+    session->loadSong (v.getProperty ("song", juce::var()));
+    juce::StringArray keep;
+    for (auto& tv : *arr) keep.add (tv.getProperty ("id", "").toString());
+    juce::StringArray existing;
+    for (auto& [id, t] : session->getTracks()) existing.add (id);
+    for (auto& id : existing) session->deleteTrack (id);
+    juce::StringArray missing;
+    for (auto& tv : *arr)
+    {
+        auto t = lh::Track::fromVar (tv);
+        if (t.id.isEmpty()) continue;
+        session->publishTrack (t);
+        for (auto& sl : t.slots)
+            if (sl.used)
+            {
+                juce::PluginDescription d;
+                if (! library->findMatch (sl.plugin, d)) missing.addIfNotAlreadyThere (sl.pluginName());
+            }
+    }
+    if (auto* m = v.getProperty ("muted", juce::var()).getArray())
+        for (auto& id : *m) session->setMuted (id.toString(), true);
+    if (const double bpm = (double) v.getProperty ("bpm", 0.0); bpm >= 20.0 && session->getStatus() == lh::Session::Status::online)
+        session->setSharedBpm (bpm);
+    if (! keep.isEmpty() && ! keep.contains (trackId)) openTrack (keep[0]);
+    projectFile = f;
+    tracksChanged();
+    sendChangeMessage();
+    if (! missing.isEmpty())
+        return juce::String::fromUTF8 ("Projet ouvert. Plugins absents chez toi (le son viendra d'un autre participant s'il les a) : ")
+               + missing.joinIntoString (", ");
+    return {};
+}
+
+void LocalHeartProcessor::newProject()
+{
+    juce::StringArray existing;
+    for (auto& [id, t] : session->getTracks()) existing.add (id);
+    for (auto& id : existing) session->deleteTrack (id);
+    auto* empty = new juce::DynamicObject();
+    session->loadSong (juce::var (empty));
+    projectFile = juce::File();
+    openTrack ("Piste 1");
+    tracksChanged();
+    sendChangeMessage();
 }
 
 //==============================================================================

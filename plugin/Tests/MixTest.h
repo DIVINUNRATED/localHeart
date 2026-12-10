@@ -109,7 +109,8 @@ inline int run (const std::function<void()>& pumpOnce)
     auto& s = r->lh.getSession();
 
     auto longNotes = [&] (int pitch, double beats) { for (double b = 0.0; b < beats; b += 1.0) r->note (pitch, b, 0.95); };
-    r->lh.openTrack ("Basse"); r->lh.setLoopBeats (4);  longNotes (A, 4);
+    // Un pattern a une seule longueur (celle de la piste la plus longue), comme dans FL : la basse remplit 8 temps
+    r->lh.openTrack ("Basse"); r->lh.setLoopBeats (8);  longNotes (A, 8);
     r->lh.openTrack ("Pad");   r->lh.setLoopBeats (8);  longNotes (B, 8);
     r->lh.openTrack ("Lead");  r->lh.setLoopBeats (16); longNotes (C, 16);
     pump();

@@ -1,6 +1,7 @@
 #pragma once
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <array>
+#include <atomic>
 #include <map>
 #include <mutex>
 #include <set>
@@ -24,6 +25,7 @@ struct Note
     float rel = 0.5f;       // vélocité de relâchement 0..1
     float fine = 0.0f;      // pitch fin en cents (-100..100)
     int rep = 0;            // répétitions (0 = note simple, 1..8 = jouée 2..9 fois)
+    juce::String pat { "P1" };   // pattern qui contient la note
     juce::String by;
 
     juce::var toVar() const;
@@ -42,9 +44,13 @@ struct Slot
     bool isInstrument() const       { return used && (bool) plugin.getProperty ("instrument", false); }
 };
 
+/** Numéro unique donné à chaque version des notes d'une piste (pour savoir si un calcul est à refaire) */
+inline juce::uint64 nextRev() { static std::atomic<juce::uint64> r { 1 }; return ++r; }
+
 struct Track
 {
     juce::String id;
+    juce::uint64 rev = nextRev();  // change à chaque modif des notes
     double loopBeats = 16.0;
     std::map<juce::String, Note> notes;
     std::array<Slot, kNumSlots> slots;
@@ -64,6 +70,7 @@ struct Track
         return -1;
     }
     float chVol = 1.0f, chPan = 0.0f, chPitch = 0.0f;   // contrôles de la piste (volume, pan, transposition)
+    juce::uint32 colour = 0;                             // couleur dans le channel rack (0 = auto)
 
     juce::var toVar() const;
     static Track fromVar (const juce::var&);
@@ -77,6 +84,40 @@ struct MidiItem
     std::vector<Note> notes;   // id vides : on en crée à l'insertion
 };
 
+// Pattern (comme dans FL) : un morceau de séquence qui peut contenir des notes de toutes les pistes.
+struct Pattern
+{
+    juce::String id, name;
+    juce::uint32 colour = 0;       // 0 = couleur automatique
+    int order = 0;
+    juce::var toVar() const;
+    static Pattern fromVar (const juce::var&);
+};
+
+// Clip de la playlist : un pattern posé sur la timeline
+struct Clip
+{
+    juce::String id, pat, by;
+    int lane = 0;
+    double start = 0.0, len = 4.0;   // en temps
+    double offset = 0.0;             // début lu dans le pattern
+    juce::var toVar() const;
+    static Clip fromVar (const juce::var&);
+};
+
+// Piste de la playlist (indépendante des instruments, comme dans FL)
+struct Lane
+{
+    juce::String name;
+    juce::uint32 colour = 0;
+    int height = 0;                  // 0 = hauteur par défaut
+    bool muted = false;
+    juce::var toVar() const;
+    static Lane fromVar (const juce::var&);
+};
+
+constexpr const char* defaultPattern = "P1";
+
 struct User
 {
     juce::String id, name, focus, track;
@@ -86,7 +127,7 @@ struct User
     double cursorBeat = 0.0, cursorPitch = 0.0;
 };
 
-enum class ChangeKind { notes, loopLen, slot, slotState, param, patch, channel, reset };
+enum class ChangeKind { notes, loopLen, slot, slotState, param, patch, channel, reset, song };
 
 struct Change
 {
@@ -104,7 +145,7 @@ public:
     virtual ~TrackListener() = default;
     virtual juce::String getTrackId() const = 0;
     virtual void trackChanged (const Change&) = 0;
-    virtual void renderJob (const juce::String& forUser, double bpm, double sampleRate, const juce::var& priv) = 0;
+    virtual void renderJob (const juce::String& forUser, double bpm, double sampleRate, const juce::var& priv, const juce::var& play) = 0;
     virtual void renderData (const juce::var& header, const char* pcm, size_t bytes) = 0;
     virtual void rendererInfo (const juce::String& userId, const juce::String& userName) = 0;
     virtual void sessionOnline() = 0; // (re)connexion : renvoyer l'état "avail" etc.
@@ -165,6 +206,62 @@ public:
     void setSharedBpm (double bpm);
 
     const std::map<juce::String, Track>& getTracks() const { return tracks; }
+
+    //== Patterns et playlist (partagés) ==========================================
+    const std::map<juce::String, Pattern>& getPatterns() const   { return patterns; }
+    const std::map<juce::String, Clip>& getClips() const         { return clips; }
+    const std::map<int, Lane>& getLanes() const                  { return lanes; }
+    /** Patterns triés dans l'ordre d'affichage */
+    std::vector<const Pattern*> patternList() const;
+    const Pattern* findPattern (const juce::String& id) const;
+    juce::String patternName (const juce::String& id) const;
+    juce::Colour patternColour (const juce::String& id) const;
+    /** Longueur du pattern : jusqu'à la fin de la mesure de sa dernière note (1 mesure au moins) */
+    double patternLength (const juce::String& id) const;
+    /** Fin du morceau (dernier clip), arrondie à la mesure, 1 mesure au moins */
+    double songLength() const;
+    void setPattern (const Pattern&);
+    /** Supprime le pattern, ses notes (toutes pistes) et ses clips */
+    void deletePattern (const juce::String& id);
+    /** Nouveau pattern vide (nom « Pattern N ») */
+    juce::String addPattern();
+    /** Copie indépendante d'un pattern (notes de toutes les pistes comprises) */
+    juce::String clonePattern (const juce::String& id);
+    void setClip (const Clip&);
+    void deleteClip (const juce::String& id);
+    void setLane (int index, const Lane&);
+    /** Empreinte des notes de toutes les pistes : change à chaque modif */
+    juce::uint64 notesRevSum() const;
+    /** Patterns + playlist en JSON (projet, sauvegarde FL) */
+    juce::var songToVar() const;
+    /** Remplace patterns, clips et pistes de playlist par ceux-ci (pour toute la room) */
+    void loadSong (const juce::var&);
+    /** Rien d'autre que le pattern de départ, aucun clip */
+    bool isSongEmpty() const;
+    /** Copie d'une piste avec ses notes posées sur la timeline : le morceau (song) ou un pattern */
+    Track arrange (const Track&, bool song, const juce::String& pat) const;
+    /** Version des patterns / clips : change à chaque modif */
+    juce::uint64 getSongRev() const                              { return songRev; }
+
+    //== Ce que joue ce FL (à soi, pas partagé) ====================================
+    juce::String getCurrentPattern() const                       { return currentPattern; }
+    void setCurrentPattern (const juce::String& id);
+    bool isSongMode() const                                      { return songMode; }
+    void setSongMode (bool);
+
+    //== Transport de localHeart (quand FL est à l'arrêt) ==========================
+    struct TransportCmd { int serial = 0; bool playing = false; double pos = 0.0; };
+    TransportCmd getTransportCmd() const                         { const juce::SpinLock::ScopedLockType l (transportLock); return transportCmd; }
+    /** Lecture / arrêt / saut : toutes les instances de ce FL suivent */
+    void transport (bool playing, double pos);
+    double getStartMarker() const                                { return startMarker; }
+    void setStartMarker (double b)                               { startMarker = juce::jmax (0.0, b); sendChangeMessage(); }
+    bool isMetronomeOn() const                                   { return metronome.load(); }
+    void setMetronome (bool on)                                  { metronome = on; sendChangeMessage(); }
+    bool isRecording() const                                     { return recording.load(); }
+    void setRecording (bool on)                                  { recording = on; sendChangeMessage(); }
+    /** Position affichée par l'instance principale (temps) */
+    std::atomic<double> shownPos { 0.0 };
     const std::vector<MidiItem>& getMidiLibrary() const    { return midiLibrary; }
     void addMidi (const MidiItem&);
     void removeMidi (const juce::String& id);
@@ -276,6 +373,20 @@ private:
 
     std::map<juce::String, User> users;
     std::map<juce::String, Track> tracks;
+    std::map<juce::String, Pattern> patterns;
+    std::map<juce::String, Clip> clips;
+    std::map<int, Lane> lanes;
+    juce::uint64 songRev = 1;
+    mutable juce::uint64 lenCacheRev = 0;
+    mutable std::map<juce::String, double> lenCache;
+    bool applySong (const juce::var& op);
+    void notifySong();
+    juce::String currentPattern { defaultPattern };
+    bool songMode = false, songToPublish = false;
+    juce::SpinLock transportLock;
+    TransportCmd transportCmd;
+    double startMarker = 0.0;
+    std::atomic<bool> metronome { false }, recording { false };
     juce::Array<TrackListener*> listeners;
     juce::Array<InstanceListener*> instances;
     std::set<juce::String> soloed, muted;

@@ -61,9 +61,38 @@ public:
     void openTrack (const juce::String& name);
     void setNote (const lh::Note&);
     void deleteNote (const juce::String& noteId);
+    /** Notes de la piste ouverte dans le pattern en cours */
+    const std::map<juce::String, lh::Note>& patternNotes();
+    /** Longueur jouée : le pattern en cours (mode Pattern) ou la playlist (mode Song) */
+    double playLength() const;
+
+    //== Annuler / rétablir (ses propres modifs : notes et clips) ==================
+    /** Regroupe les modifs qui suivent en une seule étape (ex. un glisser de souris) */
+    void beginEdit();
+    void endEdit();
+    void setClip (const lh::Clip&);
+    void deleteClip (const juce::String& id);
+    bool undo();
+    bool redo();
+    bool canUndo() const                     { return ! undoSteps.empty() || ! openStep.empty(); }
+    bool canRedo() const                     { return ! redoSteps.empty(); }
+
+    //== Transport =================================================================
+    void play();                             // lecture (reprend après une pause)
+    void pause();
+    void stop();                             // arrêt, retour au marqueur de départ
+    /** Espace : FL à l'arrêt, on lance / arrête la lecture de localHeart */
+    void togglePlay()                        { if (isHostPlaying()) return; if (session->getTransportCmd().playing) stop(); else play(); }
+    /** Clic dans la règle : place la tête de lecture (et y saute pendant la lecture) */
+    void locate (double beat);
+    bool isHostPlaying() const               { return localPlaying.load(); }
+    /** Tempo utilisé quand localHeart joue seul */
+    double getTempo() const;
     void setLoopBeats (double beats);
     /** Contrôles de la piste (partagés) : volume 0..1.5, pan -1..1, transposition en demi-tons */
     void setChannel (float vol, float pan, float pitch);
+    /** Contrôles d'une piste quelconque (channel rack). colour : -1 = inchangée */
+    void setChannelOf (const juce::String& track, float vol, float pan, float pitch, juce::int64 colour = -1);
 
     /** Zone de boucle locale (sélection dans la règle). Chacun a la sienne : ça ne gêne pas l'autre. */
     void setRegion (double startBeat, double lengthBeats, bool enabled);
@@ -72,6 +101,17 @@ public:
     double getRegionLength() const { return regionLen; }
     /** Position de lecture affichée (en temps dans le motif), selon la boucle. */
     double getDisplayBeat() const;
+    // Projet .lh4
+    juce::var projectToVar();
+    bool saveProject (const juce::File&);
+    /** Ouvre un projet (remplace celui de la room). Rend un message à montrer, vide si tout va bien. */
+    juce::String loadProject (const juce::File&);
+    void newProject();
+    juce::File getProjectFile() const   { return projectFile; }
+    /** Position de lecture dans le pattern en cours (mode song : dans son clip sous la tête), -1 si aucun */
+    double patternBeat() const;
+    /** Va à cette position du pattern en cours (mode song : dans son clip le plus proche) */
+    void locatePattern (double beat);
 
     /** Ajoute des notes (ex. un MIDI de la bibliothèque) à partir de 'offsetBeats'. */
     void insertNotes (const std::vector<lh::Note>&, double offsetBeats, double sourceBeats);
@@ -143,6 +183,39 @@ private:
     bool regionOn = false;
     double regionStart = 0.0, regionLen = 4.0;
 
+    // Notes du pattern en cours (copie gardée tant que rien ne change)
+    std::map<juce::String, lh::Note> patCache;
+    juce::uint64 patCacheRev = 0;
+    juce::String patCacheKey;
+
+    // Annuler / rétablir : pour chaque élément touché, l'opération qui le remet comme avant / après
+    struct UndoChange { juce::String key; juce::var undoOp, redoOp; };
+    using UndoStep = std::vector<UndoChange>;
+    std::vector<UndoStep> undoSteps, redoSteps;
+    UndoStep openStep;
+    int editDepth = 0;
+    bool applyingUndo = false;
+    void record (const juce::String& key, const juce::var& undoOp, const juce::var& redoOp);
+    void closeStep();
+
+    // Transport interne et métronome
+    int transportSerial = 0;
+    bool lastSongMode = false;
+    double lastPlayLength = -1.0;            // longueur du pattern / du morceau : toutes les pistes bouclent dessus
+    juce::File projectFile;
+    bool internalPlaying = false;
+    double internalPos = 0.0, hostBpm = 120.0;
+    struct Click { int left = 0; double phase = 0.0, freq = 1000.0; float amp = 0.0f; } click;
+    juce::int64 lastClickBeat = -1;
+    void renderMetronome (juce::AudioBuffer<float>&, int n, double ppq, double bpm);
+
+    // Enregistrement des notes jouées (clavier / FL) pendant la lecture
+    struct RecEv { bool on; int pitch, vel; double beat; };
+    juce::AbstractFifo recFifo { 512 };
+    std::array<RecEv, 512> recBuf {};
+    std::map<int, std::pair<double, int>> recHeld;   // hauteur -> (début, vélocité)
+    void takeRecorded();
+
     int auditionPitch = -1;
     juce::uint32 auditionEnd = 0;
 
@@ -182,5 +255,6 @@ private:
     double songPos = 0.0;
     std::atomic<double> ppqNow { 0.0 }, bpmNow { 120.0 };
 
+    JUCE_DECLARE_WEAK_REFERENCEABLE (LocalHeartProcessor)
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (LocalHeartProcessor)
 };

@@ -147,6 +147,8 @@ inline int run (LocalHeartProcessor& proc, const juce::String& snapshot, const s
     using Prop = EventLane::Prop;
     juce::SharedResourcePointer<UiSettings> ui;
     const int savedH = ui->laneHeight();
+    const auto savedLayout = ui->getString ("layout"), savedW = ui->getString ("editorW"), savedEH = ui->getString ("editorH");
+    ui->setQuiet ("layout", juce::String());     // fenêtres à leur place par défaut
     ui->set ("laneH", 0);                        // hauteur automatique, quels que soient les réglages de la machine
     std::unique_ptr<juce::AudioProcessorEditor> ed (proc.createEditorIfNeeded());
     auto settle = [&] { for (int i = 0; i < 12; ++i) pump(); };
@@ -170,7 +172,7 @@ inline int run (LocalHeartProcessor& proc, const juce::String& snapshot, const s
     check (ids.size() == 4 && roll->hasSelection() && ! roll->isSelected (ids[0]), "4 notes dessinees, seule la derniere est selectionnee");
     if (ids.size() != 4) return 1;
 
-    auto mid = lane->getBounds().getCentre();
+    auto mid = ed->getLocalPoint (lane->getParentComponent(), lane->getBounds().getCentre());   // la piste est dans une fenêtre
     ed->setVisible (true);       // getComponentAt ignore les composants cachés, et l'éditeur n'est pas dans une fenêtre ici
     auto* above = ed->getComponentAt (mid);
     check (above == lane, "rien ne recouvre la piste Control" + (above == lane ? juce::String() : " : " + juce::String (above != nullptr ? typeid (*above).name() : "rien")));
@@ -231,9 +233,9 @@ inline int run (LocalHeartProcessor& proc, const juce::String& snapshot, const s
 
     // Hauteur de la piste
     const int h0 = lane->getHeight();
-    gesture (*lane, { { 300, 4 }, { 300, -40 }, { 300, -116 } });
+    gesture (*lane, { { 300, 4 }, { 300, -20 }, { 300, -56 } });      // +60 px (la piste peut prendre jusqu'aux 2/3 de la fenêtre)
     settle();
-    check (std::abs (lane->getHeight() - (h0 + 120)) <= 2, "piste agrandie en tirant le bord du haut : " + juce::String (h0) + " -> " + juce::String (lane->getHeight()));
+    check (std::abs (lane->getHeight() - (h0 + 60)) <= 2, "piste agrandie en tirant le bord du haut : " + juce::String (h0) + " -> " + juce::String (lane->getHeight()));
     lane->prop = Prop::vel;
     if (snapshot.isNotEmpty())
     {
@@ -249,6 +251,9 @@ inline int run (LocalHeartProcessor& proc, const juce::String& snapshot, const s
     settle();
     check (lane->getHeight() == h0, "double-clic sur le bord : hauteur d'origine");
     ui->set ("laneH", savedH);
+    ui->setQuiet ("layout", savedLayout);
+    ui->setQuiet ("editorW", savedW);
+    ui->setQuiet ("editorH", savedEH);
 
     soundTests();
     std::cout << (failures == 0 ? "CONTROL : tout est OK" : "CONTROL : " + std::to_string (failures) + " echec(s)") << std::endl;

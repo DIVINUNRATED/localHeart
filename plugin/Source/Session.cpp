@@ -15,6 +15,7 @@ juce::var Note::toVar() const
     if (rel != 0.5f)  o->setProperty ("rel", rel);
     if (fine != 0.0f) o->setProperty ("fine", fine);
     if (rep != 0)     o->setProperty ("rep", rep);
+    if (pat != defaultPattern) o->setProperty ("pat", pat);
     o->setProperty ("by", by);
     return juce::var (o);
 }
@@ -31,8 +32,77 @@ Note Note::fromVar (const juce::var& v)
     n.rel = juce::jlimit (0.0f, 1.0f, (float) (double) v.getProperty ("rel", 0.5));
     n.fine = juce::jlimit (-100.0f, 100.0f, (float) (double) v.getProperty ("fine", 0.0));
     n.rep = juce::jlimit (0, 8, (int) v.getProperty ("rep", 0));
+    n.pat = v.getProperty ("pat", defaultPattern).toString();
+    if (n.pat.isEmpty()) n.pat = defaultPattern;
     n.by = v.getProperty ("by", "").toString();
     return n;
+}
+
+//==============================================================================
+juce::var Pattern::toVar() const
+{
+    auto* o = new juce::DynamicObject();
+    o->setProperty ("id", id);
+    o->setProperty ("name", name);
+    o->setProperty ("col", (juce::int64) colour);
+    o->setProperty ("ord", order);
+    return juce::var (o);
+}
+
+Pattern Pattern::fromVar (const juce::var& v)
+{
+    Pattern p;
+    p.id = v.getProperty ("id", "").toString();
+    p.name = v.getProperty ("name", "").toString().substring (0, 60);
+    p.colour = (juce::uint32) (juce::int64) v.getProperty ("col", 0);
+    p.order = (int) v.getProperty ("ord", 0);
+    return p;
+}
+
+juce::var Clip::toVar() const
+{
+    auto* o = new juce::DynamicObject();
+    o->setProperty ("id", id);
+    o->setProperty ("pat", pat);
+    o->setProperty ("lane", lane);
+    o->setProperty ("s", start);
+    o->setProperty ("l", len);
+    if (offset != 0.0) o->setProperty ("off", offset);
+    o->setProperty ("by", by);
+    return juce::var (o);
+}
+
+Clip Clip::fromVar (const juce::var& v)
+{
+    Clip c;
+    c.id = v.getProperty ("id", "").toString();
+    c.pat = v.getProperty ("pat", defaultPattern).toString();
+    c.lane = juce::jlimit (0, 499, (int) v.getProperty ("lane", 0));
+    c.start = juce::jmax (0.0, (double) v.getProperty ("s", 0.0));
+    c.len = juce::jmax (1.0 / 16.0, (double) v.getProperty ("l", 4.0));
+    c.offset = juce::jmax (0.0, (double) v.getProperty ("off", 0.0));
+    c.by = v.getProperty ("by", "").toString();
+    return c;
+}
+
+juce::var Lane::toVar() const
+{
+    auto* o = new juce::DynamicObject();
+    o->setProperty ("name", name);
+    o->setProperty ("col", (juce::int64) colour);
+    if (height != 0) o->setProperty ("h", height);
+    if (muted) o->setProperty ("mute", true);
+    return juce::var (o);
+}
+
+Lane Lane::fromVar (const juce::var& v)
+{
+    Lane l;
+    l.name = v.getProperty ("name", "").toString().substring (0, 60);
+    l.colour = (juce::uint32) (juce::int64) v.getProperty ("col", 0);
+    l.height = juce::jlimit (0, 200, (int) v.getProperty ("h", 0));
+    l.muted = (bool) v.getProperty ("mute", false);
+    return l;
 }
 
 juce::var Track::toVar() const
@@ -67,6 +137,7 @@ juce::var Track::toVar() const
     if (patch.isNotEmpty()) o->setProperty ("patch", patch);
     auto* ch = new juce::DynamicObject();
     ch->setProperty ("vol", chVol); ch->setProperty ("pan", chPan); ch->setProperty ("pitch", chPitch);
+    if (colour != 0) ch->setProperty ("col", (juce::int64) colour);
     o->setProperty ("chan", juce::var (ch));
     return juce::var (o);
 }
@@ -81,6 +152,7 @@ Track Track::fromVar (const juce::var& v)
         t.chVol = (float) (double) ch.getProperty ("vol", 1.0);
         t.chPan = (float) (double) ch.getProperty ("pan", 0.0);
         t.chPitch = (float) (double) ch.getProperty ("pitch", 0.0);
+        t.colour = (juce::uint32) (juce::int64) ch.getProperty ("col", 0);
     }
     t.loopBeats = (double) v.getProperty ("loopBeats", 16.0);
 
@@ -91,6 +163,7 @@ Track Track::fromVar (const juce::var& v)
             if (n.id.isNotEmpty())
                 t.notes[n.id] = n;
         }
+    t.rev = nextRev();
 
     if (auto* arr = v.getProperty ("slots", juce::var()).getArray())
         for (int i = 0; i < juce::jmin (kNumSlots, arr->size()); ++i)
@@ -140,6 +213,12 @@ Session::Session()
         reconnectCountdown = 30;
         status = Status::connecting;
     }
+
+    // Le pattern de départ existe toujours
+    Pattern first;
+    first.id = defaultPattern;
+    first.name = "Pattern 1";
+    patterns[first.id] = first;
 
     startTimerHz (60);
 }
@@ -521,6 +600,11 @@ juce::String Session::keyFor (const juce::var& op)
     if (type == "bpm") return "bpm";
     if (type == "midi_add") return "m|" + op.getProperty ("midi", juce::var()).getProperty ("id", "").toString();
     if (type == "midi_del") return "m|" + op.getProperty ("id", "").toString();
+    if (type == "pat_set")  return "P|" + op.getProperty ("pat", juce::var()).getProperty ("id", "").toString();
+    if (type == "pat_del")  return "P|" + op.getProperty ("id", "").toString();
+    if (type == "clip_set") return "C|" + op.getProperty ("clip", juce::var()).getProperty ("id", "").toString();
+    if (type == "clip_del") return "C|" + op.getProperty ("id", "").toString();
+    if (type == "lane_set") return "L|" + op.getProperty ("idx", 0).toString();
     if (type == "param") return "p|" + track + "|" + op.getProperty ("idx", 0).toString() + "|" + op.getProperty ("p", 0).toString();
     return {};
 }
@@ -576,6 +660,7 @@ void Session::publishTrack (const Track& t, bool notify)
     {
         auto* o = mk ("chan_set");
         o->setProperty ("vol", t.chVol); o->setProperty ("pan", t.chPan); o->setProperty ("pitch", t.chPitch);
+        o->setProperty ("col", (juce::int64) t.colour);
         submit (juce::var (o));
     }
     if (t.patch.isNotEmpty())
@@ -667,6 +752,11 @@ void Session::applyOp (const juce::var& op, bool local)
         sendChangeMessage();
         return;
     }
+    if (applySong (op))
+    {
+        notifySong();
+        return;
+    }
     const auto trackId = op.getProperty ("track", "").toString();
     if (trackId.isEmpty()) return;
     if (type == "track_del")
@@ -698,11 +788,13 @@ bool Session::applyToTracks (std::map<juce::String, Track>& dst, const juce::var
         auto n = Note::fromVar (op.getProperty ("note", juce::var()));
         if (n.id.isEmpty()) return false;
         t.notes[n.id] = n;
+        t.rev = nextRev();
         c.kind = ChangeKind::notes;
     }
     else if (type == "note_del")
     {
         t.notes.erase (op.getProperty ("id", "").toString());
+        t.rev = nextRev();
         c.kind = ChangeKind::notes;
     }
     else if (type == "chan_set")
@@ -710,6 +802,7 @@ bool Session::applyToTracks (std::map<juce::String, Track>& dst, const juce::var
         t.chVol = juce::jlimit (0.0f, 1.5f, (float) (double) op.getProperty ("vol", 1.0));
         t.chPan = juce::jlimit (-1.0f, 1.0f, (float) (double) op.getProperty ("pan", 0.0));
         t.chPitch = juce::jlimit (-24.0f, 24.0f, (float) (double) op.getProperty ("pitch", 0.0));
+        if (op.hasProperty ("col")) t.colour = (juce::uint32) (juce::int64) op.getProperty ("col", 0);
         c.kind = ChangeKind::channel;
     }
     else if (type == "patch_set")
@@ -771,6 +864,324 @@ void Session::notifyTrack (const juce::String& trackId, const Change& c)
     for (auto* l : juce::Array<TrackListener*> (listeners))
         if (listeners.contains (l) && l->getTrackId() == trackId)
             l->trackChanged (c);
+    sendChangeMessage();
+}
+
+//==============================================================================
+// Patterns et playlist
+std::vector<const Pattern*> Session::patternList() const
+{
+    std::vector<const Pattern*> v;
+    for (auto& [id, p] : patterns) v.push_back (&p);
+    std::sort (v.begin(), v.end(), [] (const Pattern* a, const Pattern* b)
+    {
+        return a->order != b->order ? a->order < b->order : a->id < b->id;
+    });
+    return v;
+}
+
+const Pattern* Session::findPattern (const juce::String& id) const
+{
+    auto it = patterns.find (id);
+    return it != patterns.end() ? &it->second : nullptr;
+}
+
+juce::String Session::patternName (const juce::String& id) const
+{
+    if (auto* p = findPattern (id)) if (p->name.isNotEmpty()) return p->name;
+    return id == defaultPattern ? juce::String ("Pattern 1") : juce::String ("Pattern");
+}
+
+juce::Colour Session::patternColour (const juce::String& id) const
+{
+    if (auto* p = findPattern (id)) if (p->colour != 0) return juce::Colour (p->colour);
+    static const juce::uint32 c[] = { 0xff5fbf7f, 0xff5f9fcf, 0xffcf9f5f, 0xffbf6f9f, 0xff8f7fdf, 0xffcfbf5f, 0xff5fbfbf, 0xffdf7f6f };
+    int order = 0;
+    if (auto* p = findPattern (id)) order = p->order;
+    return juce::Colour (c[((order % 8) + 8) % 8]);
+}
+
+juce::uint64 Session::notesRevSum() const
+{
+    juce::uint64 h = 1469598103934665603ull;
+    for (auto& [id, t] : tracks) h = (h ^ t.rev) * 1099511628211ull;
+    return h ^ (juce::uint64) tracks.size();
+}
+
+double Session::patternLength (const juce::String& id) const
+{
+    const auto r = notesRevSum();
+    if (r != lenCacheRev) { lenCache.clear(); lenCacheRev = r; }
+    if (auto it = lenCache.find (id); it != lenCache.end()) return it->second;
+    double end = 0.0;
+    for (auto& [tid, t] : tracks)
+        for (auto& [nid, n] : t.notes)
+            if (n.pat == id) end = juce::jmax (end, n.start + n.len);
+    const double len = juce::jmax (4.0, std::ceil (end / 4.0 - 1.0e-6) * 4.0);
+    lenCache[id] = len;
+    return len;
+}
+
+double Session::songLength() const
+{
+    double end = 0.0;
+    for (auto& [id, c] : clips) end = juce::jmax (end, c.start + c.len);
+    return juce::jmax (4.0, std::ceil (end / 4.0 - 1.0e-6) * 4.0);
+}
+
+void Session::setPattern (const Pattern& p)
+{
+    auto* o = new juce::DynamicObject();
+    o->setProperty ("type", "pat_set");
+    o->setProperty ("pat", p.toVar());
+    submit (juce::var (o));
+}
+
+void Session::deletePattern (const juce::String& id)
+{
+    if (patterns.size() <= 1 || findPattern (id) == nullptr) return;    // il en faut toujours un
+    auto* o = new juce::DynamicObject();
+    o->setProperty ("type", "pat_del");
+    o->setProperty ("id", id);
+    submit (juce::var (o));
+}
+
+juce::String Session::addPattern()
+{
+    int num = 0, ord = 0;
+    for (auto& [id, p] : patterns)
+    {
+        ord = juce::jmax (ord, p.order + 1);
+        if (p.name.startsWith ("Pattern ")) num = juce::jmax (num, p.name.fromFirstOccurrenceOf ("Pattern ", false, false).getIntValue());
+    }
+    Pattern p;
+    p.id = newId();
+    p.name = "Pattern " + juce::String (juce::jmax (num, (int) patterns.size()) + 1);
+    p.order = ord;
+    setPattern (p);
+    return p.id;
+}
+
+juce::String Session::clonePattern (const juce::String& id)
+{
+    auto* src = findPattern (id);
+    if (src == nullptr) return {};
+    Pattern p = *src;
+    p.id = newId();
+    p.order = 0;
+    for (auto& [pid, q] : patterns) p.order = juce::jmax (p.order, q.order + 1);
+    // « Pattern 1 #2 », comme FL
+    const auto base = src->name.upToLastOccurrenceOf (" #", false, false).isNotEmpty() && src->name.contains (" #")
+                        ? src->name.upToLastOccurrenceOf (" #", false, false) : patternName (id);
+    int n = 2;
+    for (auto& [pid, q] : patterns) if (q.name.startsWith (base + " #")) n = juce::jmax (n, q.name.fromLastOccurrenceOf ("#", false, false).getIntValue() + 1);
+    p.name = base + " #" + juce::String (n);
+    setPattern (p);
+
+    std::vector<std::pair<juce::String, Note>> copies;
+    for (auto& [tid, t] : tracks)
+        for (auto& [nid, note] : t.notes)
+            if (note.pat == id) { auto c = note; c.id = newId(); c.pat = p.id; copies.push_back ({ tid, c }); }
+    for (auto& [tid, c] : copies)
+    {
+        auto* o = new juce::DynamicObject();
+        o->setProperty ("type", "note_set");
+        o->setProperty ("track", tid);
+        o->setProperty ("note", c.toVar());
+        submit (juce::var (o));
+    }
+    return p.id;
+}
+
+juce::var Session::songToVar() const
+{
+    auto* po = new juce::DynamicObject();
+    for (auto& [id, p] : patterns) po->setProperty (id, p.toVar());
+    auto* co = new juce::DynamicObject();
+    for (auto& [id, c] : clips) co->setProperty (id, c.toVar());
+    auto* lo = new juce::DynamicObject();
+    for (auto& [i, l] : lanes) lo->setProperty (juce::String (i), l.toVar());
+    auto* o = new juce::DynamicObject();
+    o->setProperty ("patterns", juce::var (po));
+    o->setProperty ("clips", juce::var (co));
+    o->setProperty ("lanes", juce::var (lo));
+    return juce::var (o);
+}
+
+bool Session::isSongEmpty() const
+{
+    if (! clips.empty() || ! lanes.empty() || patterns.size() > 1) return false;
+    return patterns.empty() || (patterns.begin()->first == defaultPattern && patterns.begin()->second.name == "Pattern 1");
+}
+
+void Session::loadSong (const juce::var& song)
+{
+    std::map<juce::String, Pattern> sp;
+    std::map<juce::String, Clip> sc;
+    std::map<int, Lane> sl;
+    if (auto* po = song.getProperty ("patterns", juce::var()).getDynamicObject())
+        for (auto& prop : po->getProperties()) { auto p = Pattern::fromVar (prop.value); if (p.id.isNotEmpty()) sp[p.id] = p; }
+    if (auto* co = song.getProperty ("clips", juce::var()).getDynamicObject())
+        for (auto& prop : co->getProperties()) { auto c = Clip::fromVar (prop.value); if (c.id.isNotEmpty()) sc[c.id] = c; }
+    if (auto* lo = song.getProperty ("lanes", juce::var()).getDynamicObject())
+        for (auto& prop : lo->getProperties()) sl[prop.name.toString().getIntValue()] = Lane::fromVar (prop.value);
+    if (sp.empty()) { Pattern p; p.id = defaultPattern; p.name = "Pattern 1"; sp[p.id] = p; }
+
+    // D'abord les nouveaux patterns (on ne supprime jamais le dernier), puis on retire le reste
+    for (auto& [id, p] : sp) setPattern (p);
+    std::vector<juce::String> oldClips, oldPats;
+    for (auto& [id, c] : clips) if (sc.count (id) == 0) oldClips.push_back (id);
+    for (auto& [id, p] : patterns) if (sp.count (id) == 0) oldPats.push_back (id);
+    for (auto& id : oldClips) deleteClip (id);
+    for (auto& id : oldPats) deletePattern (id);
+    for (auto& [id, c] : sc) setClip (c);
+    std::vector<int> oldLanes;
+    for (auto& [i, l] : lanes) if (sl.count (i) == 0) oldLanes.push_back (i);
+    for (int i : oldLanes) setLane (i, Lane());
+    for (auto& [i, l] : sl) setLane (i, l);
+    if (patterns.count (currentPattern) == 0 && ! patterns.empty()) setCurrentPattern (patternList().front()->id);
+}
+
+Track Session::arrange (const Track& t, bool song, const juce::String& pat) const
+{
+    Track out = t;
+    out.notes.clear();
+    out.loopBeats = song ? songLength() : patternLength (pat);
+    if (! song)
+    {
+        for (auto& [id, n] : t.notes) if (n.pat == pat) out.notes[id] = n;
+        return out;
+    }
+    for (auto& [cid, c] : clips)
+    {
+        if (auto it = lanes.find (c.lane); it != lanes.end() && it->second.muted) continue;
+        for (auto& [nid, n] : t.notes)
+        {
+            if (n.pat != c.pat) continue;
+            const double a = n.start - c.offset, e = a + n.len;
+            if (e <= 1.0e-6 || a >= c.len - 1.0e-6) continue;
+            auto copy = n;
+            copy.id = cid + "|" + nid;
+            copy.start = c.start + juce::jmax (0.0, a);
+            copy.len = juce::jmin (c.len, e) - juce::jmax (0.0, a);
+            out.notes[copy.id] = copy;
+        }
+    }
+    return out;
+}
+
+void Session::setClip (const Clip& c)
+{
+    auto* o = new juce::DynamicObject();
+    o->setProperty ("type", "clip_set");
+    o->setProperty ("clip", c.toVar());
+    submit (juce::var (o));
+}
+
+void Session::deleteClip (const juce::String& id)
+{
+    auto* o = new juce::DynamicObject();
+    o->setProperty ("type", "clip_del");
+    o->setProperty ("id", id);
+    submit (juce::var (o));
+}
+
+void Session::setLane (int index, const Lane& l)
+{
+    auto* o = new juce::DynamicObject();
+    o->setProperty ("type", "lane_set");
+    o->setProperty ("idx", index);
+    o->setProperty ("lane", l.toVar());
+    submit (juce::var (o));
+}
+
+bool Session::applySong (const juce::var& op)
+{
+    const auto type = op.getProperty ("type", "").toString();
+    if (type == "pat_set")
+    {
+        auto p = Pattern::fromVar (op.getProperty ("pat", juce::var()));
+        if (p.id.isEmpty()) return true;
+        patterns[p.id] = p;
+    }
+    else if (type == "pat_del")
+    {
+        const auto id = op.getProperty ("id", "").toString();
+        patterns.erase (id);
+        for (auto it = clips.begin(); it != clips.end();)
+            it = it->second.pat == id ? clips.erase (it) : std::next (it);
+        for (auto& [tid, t] : tracks)
+        {
+            bool any = false;
+            for (auto it = t.notes.begin(); it != t.notes.end();)
+                if (it->second.pat == id) { it = t.notes.erase (it); any = true; }
+                else ++it;
+            if (any) { t.rev = nextRev(); notifyTrack (tid, { ChangeKind::notes }); }
+        }
+        if (patterns.empty())
+        {
+            Pattern p; p.id = defaultPattern; p.name = "Pattern 1";
+            patterns[p.id] = p;
+        }
+        if (patterns.count (currentPattern) == 0) currentPattern = patternList().front()->id;
+    }
+    else if (type == "clip_set")
+    {
+        auto c = Clip::fromVar (op.getProperty ("clip", juce::var()));
+        if (c.id.isEmpty()) return true;
+        clips[c.id] = c;
+        if (patterns.count (c.pat) == 0 && c.pat == defaultPattern)
+        {
+            Pattern p; p.id = defaultPattern; p.name = "Pattern 1";
+            patterns[p.id] = p;
+        }
+    }
+    else if (type == "clip_del")
+    {
+        clips.erase (op.getProperty ("id", "").toString());
+    }
+    else if (type == "lane_set")
+    {
+        lanes[juce::jlimit (0, 499, (int) op.getProperty ("idx", 0))] = Lane::fromVar (op.getProperty ("lane", juce::var()));
+    }
+    else
+    {
+        return false;
+    }
+    return true;
+}
+
+void Session::notifySong()
+{
+    ++songRev;
+    for (auto* l : juce::Array<TrackListener*> (listeners))
+        if (listeners.contains (l))
+            l->trackChanged ({ ChangeKind::song });
+    sendChangeMessage();
+}
+
+void Session::setCurrentPattern (const juce::String& id)
+{
+    if (id == currentPattern || findPattern (id) == nullptr) return;
+    currentPattern = id;
+    notifySong();
+}
+
+void Session::setSongMode (bool on)
+{
+    if (on == songMode) return;
+    songMode = on;
+    notifySong();
+}
+
+void Session::transport (bool playing, double pos)
+{
+    {
+        const juce::SpinLock::ScopedLockType l (transportLock);
+        transportCmd.serial++;
+        transportCmd.playing = playing;
+        transportCmd.pos = juce::jmax (0.0, pos);
+    }
     sendChangeMessage();
 }
 
@@ -951,6 +1362,32 @@ void Session::handleWelcome (const juce::var& msg)
     if (auto* dl = msg.getProperty ("state", juce::var()).getProperty ("deleted", juce::var()).getArray())
         for (auto& d : *dl) deleted.insert (d.toString());
 
+    // Patterns et playlist : ceux de la room, ou les nôtres si la room n'en a pas encore
+    {
+        auto song = msg.getProperty ("state", juce::var()).getProperty ("song", juce::var());
+        std::map<juce::String, Pattern> sp;
+        std::map<juce::String, Clip> sc;
+        std::map<int, Lane> sl;
+        if (auto* po = song.getProperty ("patterns", juce::var()).getDynamicObject())
+            for (auto& prop : po->getProperties()) { auto p = Pattern::fromVar (prop.value); if (p.id.isNotEmpty()) sp[p.id] = p; }
+        if (auto* co = song.getProperty ("clips", juce::var()).getDynamicObject())
+            for (auto& prop : co->getProperties()) { auto c = Clip::fromVar (prop.value); if (c.id.isNotEmpty()) sc[c.id] = c; }
+        if (auto* lo = song.getProperty ("lanes", juce::var()).getDynamicObject())
+            for (auto& prop : lo->getProperties()) sl[prop.name.toString().getIntValue()] = Lane::fromVar (prop.value);
+        if (sp.empty() && sc.empty())
+        {
+            songToPublish = true;
+        }
+        else
+        {
+            if (sp.empty()) { Pattern p; p.id = defaultPattern; p.name = "Pattern 1"; sp[p.id] = p; }
+            patterns = sp;
+            clips = sc;
+            lanes = sl;
+            if (patterns.count (currentPattern) == 0) currentPattern = patternList().front()->id;
+        }
+    }
+
     std::vector<Track> toPublish;
     if (locked)
     {
@@ -981,6 +1418,13 @@ void Session::handleWelcome (const juce::var& msg)
 
     for (auto& t : toPublish)
         publishTrack (t);
+    if (std::exchange (songToPublish, false))
+    {
+        for (auto& [id, p] : patterns) setPattern (p);
+        for (auto& [id, c] : clips) setClip (c);
+        for (auto& [i, l] : lanes) setLane (i, l);
+    }
+    notifySong();
 
     for (auto* l : juce::Array<TrackListener*> (listeners))
         if (listeners.contains (l))
@@ -1111,7 +1555,8 @@ void Session::handleText (const juce::String& text)
                 l->renderJob (msg.getProperty ("for", "").toString(),
                               (double) msg.getProperty ("bpm", 120.0),
                               (double) msg.getProperty ("sr", 48000.0),
-                              msg.getProperty ("priv", juce::var()));
+                              msg.getProperty ("priv", juce::var()),
+                              msg.getProperty ("play", juce::var()));
                 break; // une seule instance rend
             }
     }

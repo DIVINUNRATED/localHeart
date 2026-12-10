@@ -17,7 +17,12 @@ public:
         props = std::make_unique<juce::PropertiesFile> (o);
     }
 
-    int accent() const               { return props->getIntValue ("accent2", 0); }
+    int accent() const               { return props->getIntValue ("accent", 0); }
+    int themeIndex() const           { return props->getIntValue ("theme", 0); }
+    juce::String getString (const juce::String& k, const juce::String& d = {}) const { return props->getValue (k, d); }
+    bool getBool (const juce::String& k, bool d) const { return props->getBoolValue (k, d); }
+    int getInt (const juce::String& k, int d) const { return props->getIntValue (k, d); }
+    juce::String windowLayout() const { return props->getValue ("layout", {}); }
     float crackle() const            { return (float) props->getDoubleValue ("wear", 0.0); }
     juce::String background() const  { return props->getValue ("background", {}); }
     float backgroundOpacity() const  { return (float) props->getDoubleValue ("bgOpacity", 0.35); }
@@ -34,6 +39,18 @@ public:
         props->saveIfNeeded();
         sendChangeMessage();
     }
+    /** Enregistre sans prévenir l'interface (ex. position des fenêtres) */
+    void setQuiet (const juce::String& key, const juce::var& v)
+    {
+        props->setValue (key, v);
+        props->saveIfNeeded();
+    }
+    void remove (const juce::String& key)
+    {
+        props->removeValue (key);
+        props->saveIfNeeded();
+        sendChangeMessage();
+    }
 
 private:
     std::unique_ptr<juce::PropertiesFile> props;
@@ -44,44 +61,117 @@ private:
 // lignes de balayage, crochets, sélection en barre verte pleine (texte sombre).
 namespace theme
 {
-    const juce::Colour bg        (0xff06170c);   // fond d'écran
-    const juce::Colour moduleCol (0xff0a2213);
-    const juce::Colour panel     (0xff081d10);
-    const juce::Colour panel2    (0xff0c2716);   // fond des boutons / champs
-    const juce::Colour recessCol (0xff041009);
-    const juce::Colour line      (0xff1f8a45);   // traits
-    const juce::Colour lineSoft  (0xff10411f);
-    const juce::Colour green     (0xff1d7a3c);
-    const juce::Colour text      (0xff52ff8f);   // phosphore
-    const juce::Colour dim       (0xff2fb35e);
-    const juce::Colour faint     (0xff1b6a37);
-    const juce::Colour warn      (0xffffb641);   // ambre
-    const juce::Colour ivory     (0xff9dffbf);
-    const juce::Colour card      (0xff52ff8f);
-    const juce::Colour cardText  (0xff06170c);
-    const juce::Colour lcdBg     (0xff041009);
-    const juce::Colour lcdGreen  (0xff52ff8f);
-    const juce::Colour ink       (0xff06170c);   // texte sur sélection
+    // Couleurs de l'interface : recalculées quand on change de thème (Réglages > Apparence)
+    inline juce::Colour bg        { 0xff06170c };   // fond d'écran
+    inline juce::Colour moduleCol { 0xff0a2213 };
+    inline juce::Colour panel     { 0xff081d10 };
+    inline juce::Colour panel2    { 0xff0c2716 };   // fond des boutons / champs
+    inline juce::Colour recessCol { 0xff041009 };
+    inline juce::Colour line      { 0xff1f8a45 };   // traits
+    inline juce::Colour lineSoft  { 0xff10411f };
+    inline juce::Colour green     { 0xff1d7a3c };
+    inline juce::Colour text      { 0xff52ff8f };   // phosphore
+    inline juce::Colour dim       { 0xff2fb35e };
+    inline juce::Colour faint     { 0xff1b6a37 };
+    inline juce::Colour warn      { 0xffffb641 };   // ambre
+    inline juce::Colour ivory     { 0xff9dffbf };
+    inline juce::Colour card      { 0xff52ff8f };
+    inline juce::Colour cardText  { 0xff06170c };
+    inline juce::Colour lcdBg     { 0xff041009 };
+    inline juce::Colour lcdGreen  { 0xff52ff8f };
+    inline juce::Colour ink       { 0xff06170c };   // texte sur sélection
 
-    const juce::Colour ledGreen  (0xff52ff8f);
+    inline juce::Colour ledGreen  { 0xff52ff8f };
     const juce::Colour ledRed    (0xffff6a55);
     const juce::Colour ledYellow (0xffffd24a);
     const juce::Colour ledOrange (0xffffb641);
     const juce::Colour ledBlue   (0xff7dc8ff);
     const juce::Colour ledCyan   (0xff6affe2);
 
+    // Piano roll, playlist, channel rack (réglables une par une)
+    inline juce::Colour rollBg    { 0xff0a2414 };   // rangées des touches blanches
+    inline juce::Colour rollBgAlt { 0xff040f08 };   // rangées des touches noires
+    inline juce::Colour gridBar   { 0xff3fd877 };
+    inline juce::Colour gridBeat  { 0xff1f7a42 };
+    inline juce::Colour gridStep  { 0xff133f24 };
+    inline juce::Colour keyWhite  { 0xff8dffb2 };
+    inline juce::Colour keyBlack  { 0xff04120a };
+    inline juce::Colour noteCol   { 0 };            // 0 = couleur de chaque participant
+
+    // Thèmes prêts à l'emploi : couleur du texte (phosphore) + fond
+    struct ThemePreset { const char* name; juce::uint32 fg, back; };
+    inline const std::vector<ThemePreset>& themePresets()
+    {
+        static const std::vector<ThemePreset> p {
+            { "Pip-Boy (vert)",   0xff52ff8f, 0xff06170c },
+            { "Ambre",            0xffffb641, 0xff170e04 },
+            { "Glace (bleu)",     0xff7dc8ff, 0xff050d18 },
+            { "Cyan",             0xff6affe2, 0xff041412 },
+            { "Rouge",            0xffff6a55, 0xff180605 },
+            { "Violet",           0xffc8a6ff, 0xff0e0818 },
+            { "Studio (gris)",    0xffe4e8ee, 0xff1c1f24 },
+            { "Noir et blanc",    0xfff4f4f4, 0xff050505 },
+        };
+        return p;
+    }
+
+    /** Couleurs réglables une par une (clé, nom affiché, variable) */
+    struct ColourSlot { const char* key; const char* label; juce::Colour* target; };
+    inline std::vector<ColourSlot> colourSlots()
+    {
+        return {
+            { "c.text",     "Texte et traits",              &text },
+            { "c.bg",       "Fond",                         &bg },
+            { "c.rollBg",   "Piano roll : fond",            &rollBg },
+            { "c.rollAlt",  "Piano roll : rangées noires",  &rollBgAlt },
+            { "c.gridBar",  "Grille : mesures",             &gridBar },
+            { "c.gridBeat", "Grille : temps",               &gridBeat },
+            { "c.gridStep", "Grille : pas",                 &gridStep },
+            { "c.keyWhite", "Touches blanches",             &keyWhite },
+            { "c.keyBlack", "Touches noires",               &keyBlack },
+            { "c.note",     "Mes notes",                    &noteCol },
+            { "c.warn",     "Alertes",                      &warn },
+        };
+    }
+
+    /** Recalcule toute la palette à partir du texte et du fond */
+    inline void applyPalette (juce::Colour fg, juce::Colour back)
+    {
+        auto mix = [] (juce::Colour a, juce::Colour b, float t) { return a.interpolatedWith (b, t); };
+        const bool light = back.getPerceivedBrightness() > 0.5f;
+        text = fg;               bg = back;
+        dim = mix (fg, back, 0.33f);
+        faint = mix (fg, back, 0.62f);
+        line = mix (fg, back, 0.45f);
+        lineSoft = mix (fg, back, 0.80f);
+        green = mix (fg, back, 0.55f);
+        moduleCol = mix (back, fg, 0.035f);
+        panel = mix (back, fg, 0.02f);
+        panel2 = mix (back, fg, 0.07f);
+        recessCol = light ? back.darker (0.08f) : back.darker (0.45f);
+        ivory = mix (fg, juce::Colours::white, 0.45f);
+        card = fg;               cardText = back;
+        lcdBg = recessCol;       lcdGreen = fg;
+        ink = back;              ledGreen = fg;
+        warn = fg.getHue() > 0.06f && fg.getHue() < 0.16f && fg.getSaturation() > 0.4f ? juce::Colour (0xffff6a55) : juce::Colour (0xffffb641);
+        rollBg = mix (back, fg, 0.06f);
+        rollBgAlt = recessCol;
+        gridBar = mix (fg, back, 0.2f);
+        gridBeat = mix (fg, back, 0.58f);
+        gridStep = mix (fg, back, 0.78f);
+        keyWhite = mix (fg, juce::Colours::white, 0.45f);
+        keyBlack = recessCol;
+        noteCol = juce::Colour (0);
+    }
+
     inline const juce::Colour* accents()
     {
-        static const juce::Colour a[] = { ledGreen, ledCyan, ledBlue, ledOrange, ledRed, ledYellow };
+        static const juce::Colour a[] = { juce::Colour (0xff52ff8f), ledCyan, ledBlue, ledOrange, ledRed, ledYellow };
         return a;
     }
     constexpr int numAccents = 6;
 
-    inline juce::Colour accent()
-    {
-        static juce::SharedResourcePointer<UiSettings> ui;
-        return accents()[juce::jlimit (0, numAccents - 1, ui->accent())];
-    }
+    inline juce::Colour accent() { return text; }
     inline juce::Colour greenHi() { return accent(); }
     inline juce::Colour mint()    { return accent().brighter (0.2f); }
 
@@ -264,9 +354,61 @@ namespace theme
         return img;
     }
 
-    inline juce::Image makeCrackle (int w, int h, float)
+    /** Usure de l'écran : grain, rayures et taches, d'autant plus marqués que 'amount' est grand */
+    inline juce::Image makeCrackle (int w, int h, float amount)
     {
-        return juce::Image (juce::Image::ARGB, juce::jmax (8, w), juce::jmax (8, h), true);
+        juce::Image img (juce::Image::ARGB, juce::jmax (8, w), juce::jmax (8, h), true);
+        if (amount <= 0.0f) return img;
+        juce::Random rnd (1234);
+        {
+            juce::Image::BitmapData d (img, juce::Image::BitmapData::writeOnly);
+            const int dots = (int) (img.getWidth() * img.getHeight() * 0.06f * amount);
+            for (int i = 0; i < dots; ++i)
+            {
+                const int x = rnd.nextInt (img.getWidth()), y = rnd.nextInt (img.getHeight());
+                const bool lightDot = rnd.nextFloat() < 0.35f;
+                const float a = (0.05f + rnd.nextFloat() * 0.22f) * juce::jmin (1.0f, amount * 1.5f);
+                d.setPixelColour (x, y, (lightDot ? text : juce::Colours::black).withAlpha (a));
+            }
+        }
+        juce::Graphics g (img);
+        // Rayures fines
+        for (int i = 0; i < (int) (40 * amount); ++i)
+        {
+            const float x = rnd.nextFloat() * img.getWidth(), y = rnd.nextFloat() * img.getHeight();
+            const float len = 20.0f + rnd.nextFloat() * 160.0f * amount, ang = rnd.nextFloat() * juce::MathConstants<float>::pi;
+            g.setColour ((rnd.nextBool() ? text : juce::Colours::black).withAlpha (0.05f + 0.12f * amount));
+            g.drawLine (x, y, x + std::cos (ang) * len, y + std::sin (ang) * len, 0.7f);
+        }
+        // Taches sombres (vieil écran)
+        for (int i = 0; i < (int) (10 * amount); ++i)
+        {
+            const float r = 40.0f + rnd.nextFloat() * 180.0f;
+            const float x = rnd.nextFloat() * img.getWidth(), y = rnd.nextFloat() * img.getHeight();
+            juce::ColourGradient cg (juce::Colours::black.withAlpha (0.10f * amount), x, y, juce::Colours::transparentBlack, x + r, y, true);
+            g.setGradientFill (cg);
+            g.fillEllipse (x - r, y - r, r * 2.0f, r * 2.0f);
+        }
+        return img;
+    }
+}
+
+//==============================================================================
+/** Applique le thème choisi et les couleurs réglées une par une */
+inline void applyUiTheme (const UiSettings& ui)
+{
+    using namespace theme;
+    auto& pre = themePresets();
+    const auto& t = pre[(size_t) juce::jlimit (0, (int) pre.size() - 1, ui.themeIndex())];
+    auto fg = juce::Colour (t.fg), back = juce::Colour (t.back);
+    if (auto v = ui.getString ("c.text"); v.isNotEmpty()) fg = juce::Colour::fromString (v);
+    if (auto v = ui.getString ("c.bg"); v.isNotEmpty())   back = juce::Colour::fromString (v);
+    applyPalette (fg, back);
+    for (auto& slot : colourSlots())
+    {
+        const juce::String k (slot.key);
+        if (k == "c.text" || k == "c.bg") continue;
+        if (auto v = ui.getString (k); v.isNotEmpty()) *slot.target = juce::Colour::fromString (v);
     }
 }
 
@@ -274,7 +416,10 @@ namespace theme
 class LHLookAndFeel : public juce::LookAndFeel_V4
 {
 public:
-    LHLookAndFeel()
+    LHLookAndFeel() { refreshColours(); }
+
+    /** À rappeler après un changement de thème */
+    void refreshColours()
     {
         using namespace theme;
         setColour (juce::ResizableWindow::backgroundColourId, bg);
@@ -292,13 +437,18 @@ public:
         setColour (juce::ComboBox::outlineColourId, faint);
         setColour (juce::ComboBox::textColourId, text);
         setColour (juce::ComboBox::arrowColourId, dim);
-        setColour (juce::PopupMenu::backgroundColourId, juce::Colour (0xff071c0e));
+        setColour (juce::PopupMenu::backgroundColourId, panel);
         setColour (juce::PopupMenu::textColourId, text);
         setColour (juce::PopupMenu::highlightedBackgroundColourId, text);
         setColour (juce::PopupMenu::highlightedTextColourId, ink);
         setColour (juce::PopupMenu::headerTextColourId, dim);
         setColour (juce::ScrollBar::thumbColourId, faint);
-        setColour (juce::TooltipWindow::backgroundColourId, juce::Colour (0xff071c0e));
+        setColour (juce::TooltipWindow::backgroundColourId, panel);
+        setColour (juce::TextButton::buttonOnColourId, text);
+        setColour (juce::Slider::thumbColourId, text);
+        setColour (juce::ListBox::backgroundColourId, recessCol);
+        setColour (juce::ListBox::textColourId, text);
+        setColour (juce::ColourSelector::backgroundColourId, panel);
         setColour (juce::TooltipWindow::textColourId, text);
         setColour (juce::TooltipWindow::outlineColourId, dim);
     }

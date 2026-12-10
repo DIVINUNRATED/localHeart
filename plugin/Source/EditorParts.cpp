@@ -38,111 +38,186 @@ void IconButton::paintButton (juce::Graphics& g, bool over, bool down)
 //==============================================================================
 RulerBar::RulerBar (LocalHeartProcessor& p, SharedPianoRoll& r) : proc (p), roll (r)
 {
-    setMouseCursor (juce::MouseCursor::IBeamCursor);
-    setTooltip (u8 ("Glisse ici pour cr\xc3\xa9" "er une boucle \xc2\xb7 double-clic pour l'enlever"));
+    setMouseCursor (juce::MouseCursor::PointingHandCursor);
+    setTooltip (u8 ("Clic : placer la t\xc3\xaa" "te de lecture \xc2\xb7 glisser : boucle \xc2\xb7 double-clic : enlever la boucle \xc2\xb7 "
+                    "molette : d\xc3\xa9" "filer (Ctrl = zoom) \xc2\xb7 clic droit gliss\xc3\xa9 : d\xc3\xa9placer la vue"));
 }
 
 double RulerBar::beatAt (int x) const
 {
-    return juce::jlimit (0.0, proc.getTrack().loopBeats, roll.xToBeat (x + roll.viewX()));
+    return juce::jmax (0.0, roll.xToBeat (x + roll.viewX()));     // pas de limite : on peut aller après la fin
 }
 
 void RulerBar::paint (juce::Graphics& g)
 {
-    const double L = proc.getTrack().loopBeats;
+    const double L = roll.patternBeats();
     const int vx = roll.viewX();
     auto b = getLocalBounds();
+    const bool patMode = ! proc.getSession().isSongMode();
 
-    juce::ColourGradient bgGrad (juce::Colour (0xff0c2716), 0.0f, 0.0f, juce::Colour (0xff071a0e), 0.0f, (float) b.getHeight(), false);
+    juce::ColourGradient bgGrad (panel2, 0.0f, 0.0f, recessCol, 0.0f, (float) b.getHeight(), false);
     g.setGradientFill (bgGrad);
     g.fillRect (b);
     g.setColour (juce::Colours::black);
     g.drawHorizontalLine (b.getBottom() - 1, 0.0f, (float) b.getWidth());
 
-    const bool on = proc.isRegionOn();
+    const bool on = proc.isRegionOn() && patMode;
     double ra = proc.getRegionStart(), rb = ra + proc.getRegionLength();
-    if (dragging) { ra = juce::jmin (dragA, dragB); rb = juce::jmax (dragA, dragB); }
-    if (on || dragging)
+    if (looping) { ra = juce::jmin (dragA, dragB); rb = juce::jmax (dragA, dragB); }
+    if (on || looping)
     {
         const float x0 = (float) (roll.beatToX (ra) - vx), x1 = (float) (roll.beatToX (rb) - vx);
         juce::Rectangle<float> band (x0, 4.0f, x1 - x0, (float) b.getHeight() - 8.0f);
-        g.setColour (accent().withAlpha (on && ! dragging ? 0.35f : 0.2f));
-        g.fillRoundedRectangle (band, 4.0f);
+        g.setColour (accent().withAlpha (on && ! looping ? 0.35f : 0.2f));
+        g.fillRect (band);
         g.setColour (accent());
-        g.drawRoundedRectangle (band, 4.0f, 1.2f);
+        g.drawRect (band, 1.2f);
     }
 
-    for (double beat = 0.0; beat < L - 1.0e-6; beat += 1.0)
+    // Graduations sur la partie visible (numéros de mesure espacés selon le zoom)
+    const double ppb = roll.pxPerBeat();
+    int barEvery = 1;
+    while (barEvery * 4.0 * ppb < 34.0) barEvery *= 2;
+    const double first = juce::jmax (0.0, std::floor (roll.xToBeat (vx + SharedPianoRoll::keysW)));
+    for (double beat = first; roll.beatToX (beat) - vx <= b.getRight(); beat += 1.0)
     {
         const int x = (int) roll.beatToX (beat) - vx;
-        if (x < SharedPianoRoll::keysW - 2 || x > b.getRight()) continue;
+        if (x < SharedPianoRoll::keysW - 2) continue;
         const bool bar = std::fmod (beat, 4.0) < 1.0e-6;
-        g.setColour (bar ? text.withAlpha (0.7f) : dim);
-        if (bar) g.fillRect (x, 6, 1, b.getHeight() - 6);
-        else     g.fillRect (x, b.getBottom() - 6, 1, 5);
-        if (bar)
+        const int barNo = (int) (beat / 4.0);
+        if (bar && barNo % barEvery == 0)
         {
-            g.setColour (text);
+            g.setColour (text.withAlpha (beat >= L ? 0.35f : 0.7f));
+            g.fillRect (x, 6, 1, b.getHeight() - 6);
+            g.setColour (beat >= L ? dim : text);
             g.setFont (caps (13.0f));
-            g.drawText (juce::String ((int) (beat / 4.0) + 1), x + 6, 0, 40, b.getHeight(), juce::Justification::centredLeft);
+            g.drawText (juce::String (barNo + 1), x + 6, 0, 40, b.getHeight(), juce::Justification::centredLeft);
+        }
+        else if (ppb >= 7.0)
+        {
+            g.setColour (dim);
+            g.fillRect (x, b.getBottom() - 6, 1, 5);
+        }
+    }
+    // Fin du pattern
+    const int endX = (int) roll.beatToX (L) - vx;
+    if (endX >= SharedPianoRoll::keysW && endX <= b.getRight())
+    {
+        g.setColour (warn);
+        g.fillRect (endX - 1, 0, 2, b.getHeight());
+    }
+
+    // Tête de lecture (arrêté : là où la lecture partira)
+    if (const double pb = proc.patternBeat(); pb >= 0.0)
+    {
+        const float x = (float) (roll.beatToX (pb) - vx);
+        if (x >= SharedPianoRoll::keysW - 6)
+        {
+            juce::Path tri;
+            tri.addTriangle (x - 6.0f, 3.0f, x + 6.0f, 3.0f, x, (float) b.getHeight() - 4.0f);
+            g.setColour (proc.isPlaying() ? lcdGreen : dim);
+            g.fillPath (tri);
         }
     }
 
     // Coin : bouton boucle
     auto corner = juce::Rectangle<int> (0, 0, SharedPianoRoll::keysW, b.getHeight());
-    g.setColour (juce::Colour (0xff041009));
+    g.setColour (recessCol);
     g.fillRect (corner);
     led (g, { (float) corner.getX() + 12.0f, (float) corner.getCentreY() }, 4.0f, accent(), on);
     g.setColour (on ? text : dim);
     g.setFont (caps (11.0f));
     g.drawText ("LOOP", corner.withTrimmedLeft (22), juce::Justification::centredLeft);
-
-    if (proc.isPlaying())
-    {
-        const float x = (float) (roll.beatToX (proc.getDisplayBeat()) - vx);
-        juce::Path tri;
-        tri.addTriangle (x - 6.0f, 3.0f, x + 6.0f, 3.0f, x, (float) b.getHeight() - 4.0f);
-        g.setColour (lcdGreen);
-        g.fillPath (tri);
-    }
 }
 
 void RulerBar::mouseDown (const juce::MouseEvent& e)
 {
+    looping = panning = dragging = false;
     if (e.x < SharedPianoRoll::keysW)
     {
-        // Clic sur « BOUCLE / MOTIF » : active / désactive la boucle
+        // Clic sur « LOOP » : active / désactive la boucle (mode pattern)
+        if (proc.getSession().isSongMode()) proc.getSession().setSongMode (false);
         proc.setRegion (proc.getRegionStart(), proc.getRegionLength(), ! proc.isRegionOn());
+        repaint();
         return;
     }
-    dragA = dragB = std::floor (beatAt (e.x) / roll.gridBeats) * roll.gridBeats;
+    if (e.mods.isPopupMenu() || e.mods.isMiddleButtonDown())
+    {
+        panning = true;                     // déplacer la vue
+        panStartX = e.getScreenX();
+        panStartView = roll.viewX();
+        return;
+    }
+    dragA = dragB = std::floor (beatAt (e.x) / roll.gridBeats + 1.0e-6) * roll.gridBeats;
     dragging = true;
     repaint();
 }
 
 void RulerBar::mouseDrag (const juce::MouseEvent& e)
 {
+    if (panning)
+    {
+        if (auto* vp = roll.findParentComponentOfClass<juce::Viewport>())
+            vp->setViewPosition (juce::jmax (0, panStartView - (e.getScreenX() - panStartX)), vp->getViewPositionY());
+        repaint();
+        return;
+    }
     if (! dragging) return;
-    dragB = std::round (beatAt (e.x) / roll.gridBeats) * roll.gridBeats;
+    dragB = juce::jmax (0.0, std::round (beatAt (e.x) / roll.gridBeats) * roll.gridBeats);
+    if (std::abs (dragB - dragA) >= roll.gridBeats - 1.0e-6 && e.getDistanceFromDragStartX() != 0) looping = true;
+    // en bord de vue : on fait défiler
+    if (auto* vp = roll.findParentComponentOfClass<juce::Viewport>())
+    {
+        if (e.x > getWidth() - 20) vp->setViewPosition (vp->getViewPositionX() + 12, vp->getViewPositionY());
+        else if (e.x < SharedPianoRoll::keysW + 20 && vp->getViewPositionX() > 0) vp->setViewPosition (juce::jmax (0, vp->getViewPositionX() - 12), vp->getViewPositionY());
+    }
     repaint();
 }
 
 void RulerBar::mouseUp (const juce::MouseEvent&)
 {
+    if (panning) { panning = false; return; }
     if (! dragging) return;
     dragging = false;
-    const double a = juce::jmin (dragA, dragB), len = std::abs (dragB - dragA);
-    if (len >= roll.gridBeats - 1.0e-6)
+    if (looping)
+    {
+        looping = false;
+        const double a = juce::jmin (dragA, dragB), len = std::abs (dragB - dragA);
+        if (proc.getSession().isSongMode()) proc.getSession().setSongMode (false);    // la boucle du piano roll = mode pattern
         proc.setRegion (a, len, true);
+        proc.locate (a);
+    }
+    else
+        proc.locatePattern (dragA);       // simple clic : la tête de lecture va là
     repaint();
     roll.repaint();
 }
 
-void RulerBar::mouseDoubleClick (const juce::MouseEvent&)
+void RulerBar::mouseDoubleClick (const juce::MouseEvent& e)
 {
-    dragging = false;
+    if (e.x < SharedPianoRoll::keysW) return;
+    dragging = looping = false;
     proc.setRegion (proc.getRegionStart(), proc.getRegionLength(), false);
+    repaint();
     roll.repaint();
+}
+
+void RulerBar::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w)
+{
+    const float d = std::abs (w.deltaX) > std::abs (w.deltaY) ? w.deltaX : w.deltaY;
+    if (e.mods.isCommandDown() || e.mods.isCtrlDown())
+    {
+        roll.zoomBy (d > 0 ? 1.15 : 1.0 / 1.15, e.x + roll.viewX());
+        return;
+    }
+    if (auto* vp = roll.findParentComponentOfClass<juce::Viewport>())
+        vp->setViewPosition (juce::jmax (0, vp->getViewPositionX() - juce::roundToInt (d * 240.0f)), vp->getViewPositionY());
+    repaint();
+}
+
+void RulerBar::mouseMagnify (const juce::MouseEvent& e, float scale)
+{
+    roll.zoomBy (scale, e.x + roll.viewX());
 }
 
 //==============================================================================

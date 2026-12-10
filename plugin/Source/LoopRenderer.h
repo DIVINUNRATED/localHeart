@@ -16,7 +16,7 @@ namespace lh
 class LoopRenderer
 {
 public:
-    struct Request { juce::String forUser; double bpm = 120.0, sampleRate = 48000.0; juce::var priv; };
+    struct Request { juce::String forUser; double bpm = 120.0, sampleRate = 48000.0; juce::var priv, play; };
     struct SlotSpec { juce::PluginDescription desc; juce::MemoryBlock state; bool instrument = false; std::map<int, float> params; };
     using Done = std::function<void (const Request&, juce::AudioBuffer<float>&, double loopBeats, const juce::String& error)>;
 

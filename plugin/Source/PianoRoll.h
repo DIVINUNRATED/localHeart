@@ -14,7 +14,9 @@
 //           Ctrl + clic droit glissé (ou clic molette) = déplacer la vue.
 //  Molette : défiler, Ctrl/Cmd + molette = zoom horizontal, Alt + molette = zoom vertical,
 //            Maj + molette = défiler horizontalement.
-//  Clavier : Ctrl/Cmd + A, C, X, V, D, Suppr, flèches (Maj = octave), Échap.
+//  Clavier : Ctrl/Cmd + A, C, X, V, B (dupliquer), Z / Y (annuler / rétablir), Q (quantize), Suppr,
+//            flèches (Maj = octave), Échap, Page haut / bas (zoom), Espace (lecture), Alt + N (grille),
+//            Alt + A (arpégiateur), Alt + R (randomiseur), Alt + S (strum), Alt + X (niveaux).
 class SharedPianoRoll : public juce::Component,
                         public juce::DragAndDropTarget,
                         public juce::FileDragAndDropTarget
@@ -27,9 +29,11 @@ public:
     // Géométrie / vue
     static constexpr int keysW = 70;
     int rowH = 18;               // assez haut pour lire le nom des notes
-    double zoomX = 1.0;          // 1 = la boucle tient dans la largeur visible
+    double zoomX = 1.0;          // 1 = 4 mesures dans la largeur visible
     int fitWidth = 900;          // largeur visible (donnée par l'éditeur)
     double pxPerBeat() const;
+    double patternBeats() const; // longueur du pattern en cours
+    int wantedWidth() const;
     double beatToX (double b) const   { return keysW + b * pxPerBeat(); }
     double xToBeat (double x) const   { return (x - keysW) / pxPerBeat(); }
     int pitchToY (int p) const        { return (127 - p) * rowH; }
@@ -53,6 +57,13 @@ public:
     void duplicateSelection();
     void moveSelection (double dBeats, int dPitch);
     void scaleAll (double factor);
+    void quantizeNotes();
+    /** Outils : 0 arpégiateur, 1 randomiseur, 2 strum, 3 niveaux, 4 quantize, 5 accords, 6 transposer */
+    void openTool (int which);
+    void chooseScale (juce::Component* target);
+    int keyRoot = 0, scaleType = 0;      // gamme affichée (0 = chromatique : rien de surligné)
+    bool scaleSnap = false;              // les nouvelles notes restent dans la gamme
+    bool snapOn = true;                  // Alt + N : grille magnétique
     void insertMidi (const juce::String& midiId, double atBeat);
     void importMidiFiles (const juce::StringArray& files, double atBeat, bool insert);
 
@@ -85,8 +96,10 @@ public:
 
 private:
     const lh::Note* noteAt (juce::Point<int>) const;
-    double snap (double b) const      { return std::floor (b / gridBeats + 1.0e-9) * gridBeats; }
-    double snapNear (double b) const  { return std::round (b / gridBeats) * gridBeats; }
+    double snapGrid() const           { return snapOn ? gridBeats : 1.0 / 96.0; }
+    double snap (double b) const      { return std::floor (b / snapGrid() + 1.0e-9) * snapGrid(); }
+    double snapNear (double b) const  { return std::round (b / snapGrid()) * snapGrid(); }
+    std::vector<lh::Note> targetNotes() const;          // sélection, sinon tout le pattern
     bool inKeyboard (int x) const     { return x < viewX() + keysW; }
     void sendPresence (const juce::MouseEvent*);
     void paintKeyboard (juce::Graphics&, juce::Rectangle<int> clip);
@@ -113,6 +126,7 @@ private:
     juce::Point<int> hover { -1, -1 };
     int lastAuditionPitch = -1;
     int lastPlayX = -1000, lastKeyLit = -2, lastHoverKey = -1;
+    bool lastPlaying = false, editOpen = false;
     std::map<juce::String, juce::Rectangle<int>> lastCursorRects;
 };
 
@@ -176,6 +190,7 @@ private:
     float grabNorm = 0.0f;
     int resizeStartH = 0, resizeStartY = 0;
     juce::uint32 lastAudition = 0;
+    bool editOpen = false;
 };
 
 //==============================================================================

@@ -44,6 +44,12 @@ if [ -n "$PLUGIN" ]; then
   sleep 3
   LOCALHEART_NO_PLUGINS=1 run H2 join:PRIVGH 1 --stopped --seconds 14 --do "2 open Lead" --do "4 lock" --do "5 del n1" --do "5 del n2" --do "5 del n3" --do "9 play" --do "11 stop" --out "$OUT/H2.json"
   wait $GP
+  # … et en mode Song : H3 pose le pattern 1 à la mesure 3 de la playlist et joue le morceau, avec le son de G3
+  run G3 create:SONGGH 0 --state "$HERE/stateA.json" --instrument "$PLUGIN" --stopped --seconds 20 &
+  GP=$!
+  sleep 3
+  LOCALHEART_NO_PLUGINS=1 run H3 join:SONGGH 1 --stopped --seconds 16 --do "2 open Lead" --do "3 clip 8" --do "3.5 song" --do "8 play" --do "14 stop" --out "$OUT/H3.json"
+  wait $GP
 fi
 kill $SERVER_PID 2>/dev/null
 
@@ -73,6 +79,10 @@ if (plugin) {
   const h = spans("H.txt");
   checks.push(["plugin absent : H entend les notes puis la lecture " + JSON.stringify(h), h.length >= 2]);
   checks.push(["plugin absent : c est le vrai son (envoyé en direct par G)", /son en direct « Lead » G -> H/.test(log)]);
+  // lecture lancée à 8 s, clip au temps 8 (= 4 s plus tard, à 120 BPM) : le son arrive à 12 s, presque rien avant
+  const l3 = levels("H3.txt"), peak = (a, b) => Math.max(0, ...l3.slice(a * 2, b * 2));
+  checks.push(["plugin absent, mode Song : H3 entend le son de G3 quand le clip arrive (mesure 3), pas avant " + peak(8, 11.5).toFixed(4) + " / " + peak(12, 14).toFixed(4),
+               peak(12, 14) > 0.02 && peak(8, 11.5) < 0.2 * peak(12, 14) && /\[SONGGH\] son rendu « Lead » G3 -> H3/.test(log)]);
   checks.push(["plugin absent + Lock in : G2 recalcule le son des notes privées de H2", (log.match(/\[PRIVGH\] son rendu/g) || []).length >= 2 && spans("H2.txt").length === 0 && has("G2.json", "n1")]);
 }
 let ok = true;

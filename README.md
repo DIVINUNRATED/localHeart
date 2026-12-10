@@ -19,19 +19,20 @@ Bosser à plusieurs sur les mêmes pistes, chacun dans son FL Studio, en direct.
 
 ## Ce que ça fait
 
-- **Piano roll partagé** : chacun dessine, déplace et efface des notes, et l'autre le voit tout de suite. On voit aussi **la souris de l'autre**, avec son nom.
-- **Rack partagé** (1 instrument + 4 effets par piste) : quand quelqu'un charge un plugin ou tourne un bouton, ça arrive chez l'autre.
-- **Plugins que tu n'as pas** : le son est calculé chez celui qui les a, puis envoyé à l'autre. Pendant la lecture, il est calé pile sur ton FL, donc **sans latence ressentie**.
-- **Présence** : en haut du plugin, tu vois qui est connecté et ce qu'il fait (« Piano roll · Lead », « Plugin Serum · Lead »…).
-- **Tu entends chaque note que tu poses**. Sans instrument choisi, c'est le **piano intégré** qui joue (tout le monde l'a, rien à installer).
-- **Outils** : crayon, couper, chop (hacher selon la grille), étirer (une note, ou tout le motif en glissant dans le vide), ×2 / ÷2.
-- **BPM de session** : un tempo commun pour le salon. Si ton FL n'est pas au même tempo, le plugin te le signale.
-- **Scan des plugins façon FL** : les infos sont lues sans charger les plugins (Audio Units et VST3 récents), puis gardées sur le disque.
+- **Un mini-studio façon FL, partagé** : barre du haut (Fichier, transport, BPM, métronome, pattern, compteur, mode PAT / SONG), **Channel rack** avec séquenceur pas à pas, **Piano roll**, **Playlist**, fenêtre **Instrument**, **Sound design** et **Paramètres**. Chaque fenêtre se déplace, se redimensionne et se ferme ; la disposition est gardée.
+- **Patterns** : autant que tu veux (`+`, menu du nom, molette sur le nom). Ils n'ont **pas de limite de longueur** : un pattern dure jusqu'à sa dernière note, arrondi à la mesure.
+- **Playlist** : glisse un pattern de la liste vers une piste pour poser un clip. Les clips montrent les notes du pattern. Mode **SONG** = la playlist joue ; mode **PAT** = le pattern en cours tourne en boucle.
+- **Tout est partagé** : notes, patterns, playlist, couleurs des pistes, rack, BPM. On voit **la souris de l'autre**, avec son nom.
+- **Plugins que tu n'as pas** : le son est calculé chez celui qui les a, puis envoyé à l'autre, en mode PAT comme en mode SONG. Pendant la lecture, il est calé sur ta lecture, donc **sans latence ressentie**.
+- **Lecture sans FL** : si FL est à l'arrêt, Play / Espace fait jouer localHeart tout seul (au BPM de la room).
+- **Annuler / rétablir** (Ctrl/Cmd + Z, Ctrl/Cmd + Y) pour les notes, les clips et les patterns.
+- **Projets `.lh4`** : Fichier → Enregistrer / Ouvrir / Récents. Le fichier garde les pistes, les notes, les patterns, la playlist et l'état des plugins. Il manque un plugin à l'ouverture ? localHeart te le dit et le son arrive de chez l'autre s'il l'a. Glisse un `.lh4` sur localHeart pour l'ouvrir, un `.mid` pour en faire un nouveau pattern.
+- **Paramètres** (roue dentée) : thèmes, **toutes les couleurs** une par une, image de fond, grain, dispositions de fenêtres enregistrées, disposition au démarrage, serveur, mises à jour.
 
 ```
  FL de toi (Mac)                                   FL de ton pote (Windows)
- ┌ localHeart « Lead » ┐                            ┌ localHeart « Lead » ┐
- │ piano roll partagé  │ ◄──── serveur localHeart ──► │ piano roll partagé  │
+ ┌ localHeart ─────────┐                            ┌ localHeart ─────────┐
+ │ patterns, playlist  │ ◄──── serveur localHeart ──► │ patterns, playlist  │
  │ rack : Serum, Valhalla│     (sur ton Mac + ngrok) │ rack : ⚠ Serum absent │
  └─────────────────────┘                            │  → son rendu chez toi │
                                                     └─────────────────────┘
@@ -39,24 +40,39 @@ Bosser à plusieurs sur les mêmes pistes, chacun dans son FL Studio, en direct.
 
 ---
 
-## Raccourcis du piano roll
+## Raccourcis
+
+**Partout**
+
+| Action | Raccourci |
+|---|---|
+| Lecture / stop | Espace |
+| Annuler / rétablir | Ctrl/Cmd + Z, Ctrl/Cmd + Y (ou Ctrl/Cmd + Maj + Z) |
+| Nouveau / ouvrir / enregistrer / enregistrer sous | Ctrl/Cmd + N / O / S / Maj + S |
+| Playlist / Channel rack / Piano roll / Instrument | F5 / F6 / F7 / F8 |
+| Grille (snap) on / off | Alt/Option + N |
+
+**Piano roll**
 
 | Action | Comment |
 |---|---|
 | Poser / déplacer / allonger | Crayon : clic, glisser, bord droit de la note |
-| Sélectionner | Outil Sélection (rectangle), Ctrl + glisser, Maj + clic, Ctrl/Cmd + A |
-| Copier / couper / coller | Ctrl/Cmd + C / X / V, ou clic droit dans le vide |
-| Dupliquer à la suite | Ctrl/Cmd + B (comme FL ; rien de sélectionné = tout le motif, la boucle s'agrandit) ou Ctrl/Cmd + D |
-| Effacer | Clic droit (maintenu en glissant : efface tout ce qui est survolé), double-clic, Suppr |
-| Piste de contrôle | Sous le piano roll : « Control ▾ » pour choisir vélocité, pan, release, pitch fin, répétition, ou pan / volume / pitch de la piste. Tirer une note vers le haut / bas, balayer pour dessiner une rampe, double-clic = valeur par défaut. Si la note tirée est dans la sélection, toute la sélection bouge. Tirer le bord du haut agrandit la piste |
-| Déplacer la sélection | Flèches (Maj + haut/bas = une octave) |
-| Zoom | Ctrl/Cmd + molette (horizontal), Alt + molette (hauteur), pincement trackpad, boutons loupe |
-| Déplacer la vue | Molette, Maj + molette, Ctrl + clic droit glissé, clic molette glissé |
-| Boucle | Glisser dans la règle pour tracer la zone, bouton boucle ou « MOTIF / BOUCLE » pour activer, double-clic pour enlever |
+| Sélectionner | Outil Sélection, Ctrl + glisser, Maj + clic, Ctrl/Cmd + A |
+| Copier / couper / coller | Ctrl/Cmd + C / X / V |
+| Dupliquer à la suite | Ctrl/Cmd + B (rien de sélectionné = tout le pattern) |
+| Effacer | Clic droit (maintenu en glissant : efface tout ce qui est survolé), Suppr |
+| Quantifier | Ctrl/Cmd + Q |
+| Arpégiateur / Aléatoire / Strum / Niveaux | Alt/Option + A / R / S / X (aperçu en direct, puis Appliquer) |
+| Accords, transposer, gamme | Menu « OUTILS ▾ », bouton de gamme (les notes posées se calent sur la gamme) |
+| Zoom | Page haut / bas, Ctrl/Cmd + molette, pincement trackpad |
+| Règle | Clic = tête de lecture (même après la fin du pattern), glisser = boucle, double-clic = enlever la boucle, molette = défiler, clic droit glissé = déplacer la vue |
+| Piste de contrôle | « Control ▾ » : vélocité, pan, release, pitch fin, répétition, ou pan / volume / pitch de la piste. Tirer une note, balayer pour une rampe, double-clic = défaut |
 
-**Pistes** (sous le rack) : toutes les pistes de la room, clique pour passer dessus, « + Nouvelle piste » pour en créer une.
-**MIDI partagés** : importe un .mid (ou glisse-le), toute la room le voit ; glisse-le dans le piano roll pour l'ajouter.
-**Interface** : couleur des voyants, image d'arrière-plan, grain d'usure, rack à gauche/droite, ordre des outils.
+**Playlist** : P crayon, B pinceau, C couper, D effacer, E sélection · clic droit = effacer un clip, Maj + clic droit = menu du clip · Ctrl + glisser = sélection, Maj + glisser = copie · Ctrl/Cmd + A / C / X / V / B, Suppr · Page haut / bas = zoom · double-clic sur un clip = ouvrir son pattern.
+
+**Channel rack** : clic sur un pas = l'allumer / l'éteindre (glisser pour en peindre plusieurs) · voyant = muet, clic droit sur le voyant = solo · clic droit sur le nom = piano roll, instrument, renommer, couleur, supprimer · glisser le nom vers FL = le pattern en MIDI.
+
+> « Sélectionner avec le clic droit » n'est pas repris : dans localHeart, le clic droit **efface** (comme dans FL). La sélection se fait avec Ctrl + glisser ou l'outil Sélection.
 
 ## Rack
 
@@ -90,14 +106,14 @@ Clique sur les **ailes** à droite des outils : une page « rack modulaire » s'
 ### Jouer et écouter ensemble
 
 - **Play fait jouer toutes les pistes en même temps**, calées entre elles. Une seule instance de localHeart suffit dans FL. Si tu en poses plusieurs, chacune sort la piste qu'elle a ouverte (pratique pour les envoyer sur des pistes de mixer différentes).
-- **S** (solo) : n'entendre que cette piste. Maj + clic pour en ajouter une. **M** (muet) : la couper. C'est chacun pour soi, ça ne change rien chez l'autre. **Tout jouer** remet tout.
+- Dans le Channel rack, le **voyant** coupe une piste (muet) et le **clic droit** sur le voyant la met en **solo**. C'est chacun pour soi, ça ne change rien chez l'autre. **Tout jouer** (clic droit sur le nom) remet tout.
 - **LIVE** : tu entends en direct les notes que les autres essaient, ce qu'ils jouent au clavier, et leur lecture quand ton FL est à l'arrêt. S'il te manque le plugin, c'est leur vrai son qui arrive.
 - **LOCK IN** : chacun de son côté. Tes modifs restent chez toi et celles des autres attendent. Re-clique pour revenir : tu partages ton travail (tout est réuni) ou tu le jettes. Si vous avez changé la même note, c'est la version de celui qui revient qui gagne.
-- **Clic droit sur une piste** : la supprimer pour tout le monde, ou exporter toutes les pistes en MIDI.
+- **Clic droit sur le nom d'une piste** : la renommer, changer sa couleur, la supprimer pour tout le monde. **Fichier → Exporter MIDI** : le pattern ou tout le morceau.
 
 ### Mettre une piste dans un pattern de FL
 
-FL ne laisse pas un plugin créer des patterns tout seul. Dans FL, choisis un pattern vide, puis **glisse la piste** depuis la liste de localHeart vers FL : ses notes arrivent en MIDI. Pour ne pas l'entendre en double, mets ensuite la piste en muet dans localHeart.
+FL ne laisse pas un plugin créer des patterns tout seul. Dans FL, choisis un pattern vide, puis **glisse le nom de la piste** depuis le Channel rack de localHeart (ou la poignée **MIDI → FL** du piano roll) vers FL : les notes du pattern en cours arrivent en MIDI. Pour ne pas l'entendre en double, mets ensuite la piste en muet dans localHeart.
 
 Le serveur (lancé avec `lancer-serveur.command`) doit tourner sur ton Mac. Son adresse est déjà réglée dans le plugin (bouton **Serveur** pour la changer).
 
@@ -139,8 +155,8 @@ Voir [Installer sur Windows](#installer-sur-windows), puis il entre le code de l
 | Synchronisé en direct | Pas (encore) synchronisé |
 |---|---|
 | Notes du piano roll **localHeart** | Notes du piano roll de FL : elles jouent l'instrument du rack, mais chez toi uniquement |
-| Instrument + 4 effets du rack, leurs boutons, leurs presets (envoyés à la fermeture de la fenêtre du plugin) | Playlist, mixer FL, automations FL |
-| Longueur de boucle (1 à 8 mesures) | Plugins natifs FL (Sytrus, FLEX, Fruity…) : ce ne sont pas des fichiers VST, le rack ne peut pas les charger |
+| Instruments + effets du rack, leurs boutons, leurs presets (envoyés à la fermeture de la fenêtre du plugin) | Mixer FL, automations FL |
+| Patterns (sans limite de longueur), playlist, couleurs des pistes | Plugins natifs FL (Sytrus, FLEX, Fruity…) : ce ne sont pas des fichiers VST, le rack ne peut pas les charger |
 | Présence : qui est là, ce qu'il fait, sa souris dans le piano roll | Jouer en live au clavier sur un plugin que tu n'as pas |
 
 **Comment marche le son des plugins manquants :** celui qui a les plugins calcule la boucle complète de la piste en arrière-plan, sur des copies de ses plugins, donc sans gêner ce qu'il entend. Il l'envoie (environ 400 Ko par 2 secondes de boucle). Chez l'autre, la boucle est jouée calée sur sa propre lecture FL. Après chaque modif, le nouveau son arrive en moins d'une seconde.
@@ -162,7 +178,13 @@ localHeart/
 ├── plugin/                  ← le plugin (C++ / JUCE 8, VST3 + AU)
 │   ├── Source/Session.*         connexion, état partagé, résolution des conflits
 │   ├── Source/PluginProcessor.* rack de plugins, lecture des notes, son distant
-│   ├── Source/PluginEditor.*    interface, piano roll partagé, présence
+│   ├── Source/PluginEditor.*    fenêtre principale, menu Fichier, raccourcis
+│   ├── Source/Bars.*            barre du haut (transport, patterns) et barre de la room
+│   ├── Source/ChannelRack.*     channel rack et séquenceur pas à pas
+│   ├── Source/Playlist.*        playlist (clips de patterns)
+│   ├── Source/PianoRoll.*       piano roll partagé, piste Control
+│   ├── Source/NoteTools.h       quantifier, arpégiateur, strum, aléatoire, gammes
+│   ├── Source/SettingsPanel.*   paramètres (couleurs, fenêtres, serveur)
 │   ├── Source/LoopRenderer.*    rendu de la boucle pour les autres
 │   ├── Source/WebSocketClient_* réseau (macOS : NSURLSession, Windows : WinHTTP)
 │   ├── Tests/lhtest.cpp         banc de test sans FL (2 « faux » participants)

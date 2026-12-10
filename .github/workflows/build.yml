@@ -58,6 +58,13 @@ jobs:
           if [ -f "$LHT.exe" ]; then LHT="$LHT.exe"; fi
           LOCALHEART_SERVER=ws://127.0.0.1:1 "$LHT" --control-test
 
+      - name: Test (patterns, playlist, transport, annuler, outils, projet .lh4, interface)
+        shell: bash
+        run: |
+          LHT=build/lhtest_artefacts/Release/lhtest
+          if [ -f "$LHT.exe" ]; then LHT="$LHT.exe"; fi
+          LOCALHEART_SERVER=ws://127.0.0.1:1 "$LHT" --song-test
+
       - name: Installateur Windows
         if: runner.os == 'Windows'
         shell: pwsh

@@ -13,6 +13,7 @@
 #include "../Source/PluginEditor.h"
 #include "ControlTest.h"
 #include "MixTest.h"
+#include "SongTest.h"
 
 #if JUCE_MAC
  #include <CoreFoundation/CoreFoundation.h>
@@ -149,6 +150,9 @@ int main (int argc, char** argv)
         controltest::notesSnapshot (dynamic_cast<LocalHeartProcessor&> (*proc), arg (args, "--notes-snapshot"), [] { pumpMessages(); });
         return 0;
     }
+    // Patterns, playlist, transport, annulation, outils, projet, interface  (--song-test)
+    if (args.contains ("--song-test"))
+        return songtest::run (dynamic_cast<LocalHeartProcessor&> (*proc), [] { pumpMessages(); });
     // Test de la piste Control : souris et son  (--control-test)
     if (args.contains ("--control-test"))
         return controltest::run (dynamic_cast<LocalHeartProcessor&> (*proc), arg (args, "--control-snapshot"), [] { pumpMessages(); });
@@ -262,6 +266,18 @@ int main (int argc, char** argv)
             else if (c == "discard") lhp.getSession().unlock (false);
             else if (c == "open") lhp.openTrack (st.cmd[1]);
             else if (c == "del") lhp.deleteNote (st.cmd[1]);
+            else if (c == "song") lhp.getSession().setSongMode (true);
+            else if (c == "pattern") lhp.getSession().setSongMode (false);
+            else if (c == "clip")                       // clip du pattern 1 posé dans la playlist au temps donné
+            {
+                lh::Clip cl;
+                cl.id = "c" + st.cmd[1];
+                cl.pat = lh::defaultPattern;
+                cl.lane = 0;
+                cl.start = st.cmd[1].getDoubleValue();
+                cl.len = lhp.getSession().patternLength (lh::defaultPattern);
+                lhp.getSession().setClip (cl);
+            }
             else if (c == "note")
             {
                 lh::Note n;

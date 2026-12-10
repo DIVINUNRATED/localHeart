@@ -41,8 +41,10 @@ function newCode() {
   }
 }
 
+function emptySong() { return { patterns: {}, clips: {}, lanes: {} }; }
+
 function createRoom(code) {
-  const r = { code, users: new Map(), tracks: {}, deleted: [], bpm: 0, midi: [], avail: {}, needs: {}, saveTimer: null, closeTimer: null };
+  const r = { code, users: new Map(), tracks: {}, deleted: [], bpm: 0, midi: [], song: emptySong(), avail: {}, needs: {}, saveTimer: null, closeTimer: null };
   rooms.set(code, r);
   log(`[${code}] room créée`);
   return r;
@@ -63,6 +65,7 @@ function restoreRooms() {
       r.deleted = d.deleted || [];
       r.bpm = d.bpm || 0;
       r.midi = d.midi || [];
+      r.song = Object.assign(emptySong(), d.song || {});
       closeRoomLater(r);
     } catch (e) { log(`room ${f} illisible : ${e.message}`); }
   }
@@ -84,7 +87,7 @@ function scheduleSave(room) {
   room.saveTimer = setTimeout(() => {
     room.saveTimer = null;
     fs.writeFile(path.join(DATA_DIR, safeName(room.code) + '.json'),
-      JSON.stringify({ tracks: room.tracks, deleted: room.deleted, bpm: room.bpm, midi: room.midi }),
+      JSON.stringify({ tracks: room.tracks, deleted: room.deleted, bpm: room.bpm, midi: room.midi, song: room.song }),
       err => { if (err) log(`[${room.code}] sauvegarde impossible : ${err.message}`); });
   }, 2000);
 }
@@ -128,6 +131,39 @@ function applyOp(room, op, fromId) {
     room.midi = room.midi.filter(x => x.id !== op.id);
     return '';
   }
+  // Patterns et playlist (partagés, pas liés à une piste)
+  if (op && ['pat_set', 'pat_del', 'clip_set', 'clip_del', 'lane_set'].includes(op.type)) {
+    const song = room.song;
+    switch (op.type) {
+      case 'pat_set':
+        if (!op.pat || !op.pat.id || Object.keys(song.patterns).length >= 999) return null;
+        song.patterns[String(op.pat.id)] = op.pat;
+        break;
+      case 'pat_del': {
+        const id = String(op.id || '');
+        delete song.patterns[id];
+        for (const [cid, c] of Object.entries(song.clips)) if (c.pat === id) delete song.clips[cid];
+        for (const tr of Object.values(room.tracks))
+          for (const [nid, n] of Object.entries(tr.notes || {})) if ((n.pat || 'P1') === id) delete tr.notes[nid];
+        break;
+      }
+      case 'clip_set':
+        if (!op.clip || !op.clip.id || Object.keys(song.clips).length >= 20000) return null;
+        song.clips[String(op.clip.id)] = op.clip;
+        break;
+      case 'clip_del':
+        delete song.clips[String(op.id || '')];
+        break;
+      case 'lane_set': {
+        const i = op.idx | 0;
+        if (i < 0 || i >= 500 || !op.lane) return null;
+        song.lanes[i] = op.lane;
+        break;
+      }
+    }
+    scheduleSave(room);
+    return '';
+  }
   if (!op || typeof op.track !== 'string' || !op.track) return null;
   if (op.type === 'track_del') {          // piste supprimée (ou renommée : op.to)
     delete room.tracks[op.track];
@@ -151,14 +187,14 @@ function applyOp(room, op, fromId) {
       delete tr.notes[op.id];
       break;
     case 'chan_set':
-      tr.chan = { vol: Number(op.vol) || 0, pan: Number(op.pan) || 0, pitch: Number(op.pitch) || 0 };
+      tr.chan = { vol: Number(op.vol) || 0, pan: Number(op.pan) || 0, pitch: Number(op.pitch) || 0, col: op.col !== undefined ? Number(op.col) || 0 : (tr.chan && tr.chan.col) || 0 };
       break;
     case 'patch_set':
       if (typeof op.patch !== 'string' || op.patch.length > 400000) return null;
       tr.patch = op.patch;
       break;
     case 'loop_len':
-      tr.loopBeats = Math.max(1, Math.min(128, Number(op.beats) || 16));
+      tr.loopBeats = Math.max(1, Math.min(4096, Number(op.beats) || 16));
       break;
     case 'slot_set': {
       const i = op.idx | 0;
@@ -206,7 +242,7 @@ function dispatchRenderJobs(room, track) {
     if (!u) { needs.delete(uid); continue; }
     send(u.ws, { t: 'renderer', track, id: r ? r.id : null, name: r ? r.name : null });
     // priv : celui qui demande est en « Lock in », ce sont ses notes à lui qu'il faut calculer
-    if (r && r.id !== uid) send(r.ws, { t: 'render_job', track, for: uid, bpm: req.bpm, sr: req.sr, priv: req.priv });
+    if (r && r.id !== uid) send(r.ws, { t: 'render_job', track, for: uid, bpm: req.bpm, sr: req.sr, priv: req.priv, play: req.play });
     if (process.env.LH_DEBUG) log(`[${room.code}] rendu « ${track} » pour ${u.name} -> ${r ? r.name : 'personne'}`);
   }
 }
@@ -280,7 +316,7 @@ wss.on('connection', (ws, req) => {
       me = { id: 'u' + (nextUserId++), name: String(msg.name || 'Anonyme').slice(0, 32), color, focus: '', track: '', cursor: null, live: false, lock: false, ws };
       room.users.set(me.id, me);
       send(ws, { t: 'welcome', room: room.code, you: publicUser(me), users: [...room.users.values()].map(publicUser), state: {
-        tracks: room.tracks, bpm: room.bpm, midi: room.midi, deleted: room.deleted,
+        tracks: room.tracks, bpm: room.bpm, midi: room.midi, deleted: room.deleted, song: room.song,
         needs: Object.fromEntries(Object.entries(room.needs).map(([t, m]) => [t, [...m.keys()]])),
       } });
       broadcast(room, { t: 'user_join', user: publicUser(me) }, me.id);
@@ -325,7 +361,7 @@ wss.on('connection', (ws, req) => {
       case 'render_request': {
         const needs = room.needs[msg.track] || (room.needs[msg.track] = new Map());
         const isNew = !needs.has(me.id);
-        needs.set(me.id, { bpm: Number(msg.bpm) || 120, sr: Number(msg.sr) || 48000, priv: msg.priv });
+        needs.set(me.id, { bpm: Number(msg.bpm) || 120, sr: Number(msg.sr) || 48000, priv: msg.priv, play: msg.play });
         if (isNew) broadcastNeeds(room, msg.track);
         dispatchRenderJobs(room, msg.track);
         break;

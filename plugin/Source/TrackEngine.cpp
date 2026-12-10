@@ -60,24 +60,66 @@ namespace
             snap.notes.push_back ({ pitch, start + i * step, count > 1 ? step * 0.85 : len, n.vel, n.pan, n.rel, n.fine });
     }
 
-    // Notes à jouer. Avec une zone de boucle, on garde ce qui tombe dedans ; une piste plus courte
-    // que la zone y est répétée, pour que toutes les pistes restent calées entre elles.
-    std::shared_ptr<NoteSnapshot> makeSnapshot (const Track& t, bool region, double rs, double rLen)
+    // Ce qui doit jouer : un pattern (mode Pattern), ou toute la playlist (mode Song)
+    struct PlayWhat { bool song = false; juce::String pat { defaultPattern }; };
+
+    PlayWhat playWhatFrom (const juce::var& v, const Session& s)
+    {
+        PlayWhat w;
+        if (v.isObject())
+        {
+            w.song = (bool) v.getProperty ("song", false);
+            w.pat = v.getProperty ("pat", defaultPattern).toString();
+        }
+        else
+        {
+            w.song = s.isSongMode();
+            w.pat = s.getCurrentPattern();
+        }
+        return w;
+    }
+
+    juce::var toVar (const PlayWhat& w)
+    {
+        auto* o = new juce::DynamicObject();
+        o->setProperty ("song", w.song);
+        o->setProperty ("pat", w.pat);
+        return juce::var (o);
+    }
+
+    // Notes à jouer, posées sur la timeline. Avec une zone de boucle, on garde ce qui tombe dedans.
+    std::shared_ptr<NoteSnapshot> makeSnapshot (const Session& s, const Track& t, const PlayWhat& what, bool region, double rs, double rLen)
     {
         auto snap = std::make_shared<NoteSnapshot>();
         snap->notes.reserve (t.notes.size());
-        const double L = juce::jmax (0.25, t.loopBeats);
-        snap->loopBeats = region ? rLen : t.loopBeats;
-        for (auto& [nid, n] : t.notes)
+        const double L = what.song ? s.songLength() : s.patternLength (what.pat);
+        snap->loopBeats = region ? rLen : L;
+        auto add = [&] (const Note& n, double start, double len)
         {
-            if (! region) { addSeqNote (*snap, n, n.start, n.len, t.chPitch); continue; }
-            if (n.start >= L) continue;
-            const double re = rs + rLen;
-            for (double k = juce::jmax (0.0, std::ceil ((rs - n.start) / L - 1.0e-6)); n.start + k * L < re - 1.0e-6; k += 1.0)
+            if (! region) { addSeqNote (*snap, n, start, len, t.chPitch); return; }
+            const double a = juce::jmax (start, rs), e = juce::jmin (start + len, rs + rLen);
+            if (e > a + 1.0e-6) addSeqNote (*snap, n, a - rs, e - a, t.chPitch);
+        };
+        if (what.song)
+        {
+            auto& lanes = s.getLanes();
+            for (auto& [cid, c] : s.getClips())
             {
-                const double s = juce::jmax (rs, n.start + k * L);
-                addSeqNote (*snap, n, s - rs, juce::jmin (n.len, re - s), t.chPitch);
+                if (auto it = lanes.find (c.lane); it != lanes.end() && it->second.muted) continue;
+                for (auto& [nid, n] : t.notes)
+                {
+                    if (n.pat != c.pat) continue;
+                    const double a = n.start - c.offset, e = a + n.len;
+                    if (e <= 1.0e-6 || a >= c.len - 1.0e-6) continue;
+                    const double a2 = juce::jmax (0.0, a), e2 = juce::jmin (c.len, e);
+                    add (n, c.start + a2, e2 - a2);
+                }
             }
+        }
+        else
+        {
+            for (auto& [nid, n] : t.notes)
+                if (n.pat == what.pat) add (n, n.start, n.len);
         }
         return snap;
     }
@@ -343,7 +385,7 @@ void TrackEngine::rebuildNotes()
     regionLen = rl;
     regionOn = region;
 
-    auto snap = makeSnapshot (t, region, rs, rl);
+    auto snap = makeSnapshot (session, t, playWhatFrom ({}, session), region, rs, rl);
     noteKeep.push_back (snap);
     audioNotes.store (snap.get());
     while (noteKeep.size() > 16)
@@ -553,6 +595,9 @@ void TrackEngine::updateAvailability (bool forceRequest)
         requestedBpm = host.engineBpm();
         auto* o = msg ("render_request");
         o->setProperty ("bpm", requestedBpm);
+        const auto play = toVar (playWhatFrom ({}, session));
+        requestedPlay = playKey();
+        o->setProperty ("play", play);
         o->setProperty ("sr", sr);
         if (session.isLocked())
         {
@@ -575,6 +620,13 @@ void TrackEngine::updateAvailability (bool forceRequest)
     }
 }
 
+juce::String TrackEngine::playKey() const
+{
+    // Ce qu'on joue ; en mode Song, toute modif de la playlist compte
+    return toVar (playWhatFrom ({}, session)).toString()
+         + (session.isSongMode() ? juce::String (session.getSongRev()) : juce::String (session.patternLength (session.getCurrentPattern())));
+}
+
 //==============================================================================
 void TrackEngine::trackChanged (const Change& c)
 {
@@ -584,6 +636,13 @@ void TrackEngine::trackChanged (const Change& c)
         case ChangeKind::loopLen:
             rebuildNotes();
             break;
+
+        case ChangeKind::song:
+            rebuildNotes();
+            // Plugin absent ici : le son à recevoir change (autre pattern, playlist modifiée…)
+            if (useRemote.load() && playKey() != requestedPlay)
+                updateAvailability (true);
+            return;
 
         case ChangeKind::slot:
             if (! c.local)
@@ -874,9 +933,10 @@ void TrackEngine::tick()
         startPendingRender();
 }
 
-void TrackEngine::renderJob (const juce::String& forUser, double bpm, double sampleRate, const juce::var& priv)
+void TrackEngine::renderJob (const juce::String& forUser, double bpm, double sampleRate, const juce::var& priv, const juce::var& play)
 {
     LoopRenderer::Request r;
+    r.play = play;
     r.forUser = forUser;
     r.bpm = bpm;
     r.sampleRate = sampleRate;
@@ -938,7 +998,7 @@ void TrackEngine::startPendingRender()
     dbg ("rendu : " + juce::String ((int) specs.size()) + " plugin(s)");
     const bool useBuiltin = ! base.hasInstrument();
     if (specs.empty() && ! useBuiltin) return;
-    const NoteSnapshot notes = *makeSnapshot (base, false, 0.0, 4.0);
+    const NoteSnapshot notes = *makeSnapshot (session, base, playWhatFrom (req.play, session), false, 0.0, 4.0);
 
     renderer.start (req, specs, notes, useBuiltin, base.patch, [this] (const LoopRenderer::Request& r, juce::AudioBuffer<float>& audio,
                                                double loopBeats, const juce::String& error)

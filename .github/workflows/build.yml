@@ -160,6 +160,12 @@ jobs:
           json.dump(m, open("dist/version.json", "w"), indent=2)
           print(json.dumps(m, indent=2))
           PY
-          gh release create "$TAG" $(ls dist/localHeart-Setup.exe dist/localHeart-Mac.zip dist/version.json 2>/dev/null) \
-            --repo "${{ github.repository }}" --title "localHeart $TAG" --latest \
-            --notes "Installateur Windows : télécharge **localHeart-Setup.exe**, double-clique, puis dans FL Studio : Options > Manage plugins > Find more plugins."
+          FILES=$(ls dist/localHeart-Setup.exe dist/localHeart-Mac.zip dist/version.json 2>/dev/null)
+          # Job relancé (ex. Mac sans machine la 1re fois) : on complète la version déjà publiée
+          if gh release view "$TAG" --repo "${{ github.repository }}" > /dev/null 2>&1; then
+            gh release upload "$TAG" $FILES --clobber --repo "${{ github.repository }}"
+          else
+            gh release create "$TAG" $FILES \
+              --repo "${{ github.repository }}" --title "localHeart $TAG" --latest \
+              --notes "Installateur Windows : télécharge **localHeart-Setup.exe**, double-clique, puis dans FL Studio : Options > Manage plugins > Find more plugins."
+          fi

@@ -214,7 +214,7 @@ void TrackEngine::process (juce::AudioBuffer<float>& mix, int n, const Transport
     auto& work = sc.work;
     sc.ensure (n);
     work.clear (0, n);
-    const bool playing = t.playing && plays;
+    const bool playing = t.playing && plays && ! (t.host && flLinked.load());
 
     if (useRemote.load())
     {

@@ -37,7 +37,7 @@ public:
     TrackEngine (EngineHost&, Session&, PluginLibrary&, const juce::String& trackId);
     ~TrackEngine() override;
 
-    struct Transport { bool playing = false; double ppq = 0.0, bpm = 120.0; juce::AudioPlayHead* head = nullptr; };
+    struct Transport { bool playing = false; double ppq = 0.0, bpm = 120.0; juce::AudioPlayHead* head = nullptr; bool host = false; };
 
     // Mémoire de travail, partagée par toutes les pistes (elles sont calculées l'une après l'autre)
     struct Scratch
@@ -206,6 +206,9 @@ private:
     std::atomic<bool> anyInstrument { false }, audible { true };
     std::atomic<float> chVol { 1.0f }, chPan { 0.0f };
     std::atomic<int> insertIdx { 0 };
+public:
+    std::atomic<bool> flLinked { false };       // FL a un channel du même nom : pendant la lecture de FL, c'est lui qui joue
+private:
     float mixL = 1.0f, mixR = 1.0f;
     juce::SmoothedValue<float> gate { 1.0f };     // solo / mute sans clic
     int liveHold = 0, tail = 0;

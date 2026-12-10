@@ -19,6 +19,7 @@
 #include "SongTest.h"
 #include "MixerTest.h"
 #include "BrowserTest.h"
+#include "StudioTest.h"
 
 #if JUCE_MAC
  #include <CoreFoundation/CoreFoundation.h>
@@ -115,6 +116,8 @@ int main (int argc, char** argv)
         const auto tmp = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("lhtest-" + juce::String (juce::Time::currentTimeMillis()));
         setEnvDefault ("LOCALHEART_UI_SETTINGS", tmp.getChildFile ("interface.settings").getFullPathName());
         setEnvDefault ("LOCALHEART_SAMPLES", tmp.getChildFile ("Samples").getFullPathName());
+        setEnvDefault ("LOCALHEART_FL_DIR", tmp.getChildFile ("FL Studio/Settings/Hardware/localHeart").getFullPathName());
+        setEnvDefault ("LOCALHEART_TESTS", LH_TESTS_DIR);
     }
     juce::ScopedJuceInitialiser_GUI init;
     juce::StringArray args;
@@ -145,6 +148,33 @@ int main (int argc, char** argv)
         return 0;
     }
 
+    // Essai avec le vrai FL : installe le script, ouvre l'entrée MIDI « localHeart », attend une réponse de FL
+    if (args.contains ("--fl-probe"))
+    {
+        auto proc = std::unique_ptr<juce::AudioProcessor> (createPluginFilter());
+        auto& lhp = dynamic_cast<LocalHeartProcessor&> (*proc);
+        const bool ok = lhp.getFlBridge().installScript();
+        std::cout << "script " << (ok ? "installe" : "NON installe") << " : " << lh::FlBridge::folder().getFullPathName() << std::endl;
+        std::unique_ptr<juce::MidiOutput> port (juce::MidiOutput::createNewDevice ("localHeart"));
+        std::cout << "entree MIDI : " << (port != nullptr ? "ouverte" : "ECHEC") << std::endl;
+        const auto f = lh::FlBridge::folder().getChildFile ("from-fl.json");
+        const auto t0 = juce::Time::getMillisecondCounterHiRes();
+        const double secs = arg (args, "--fl-probe", "20").getDoubleValue();
+        while (juce::Time::getMillisecondCounterHiRes() - t0 < secs * 1000.0)
+        {
+            pumpMessages();
+            const auto j = juce::JSON::parse (f.loadFileAsString());
+            if (j.isObject() && (double) j["time"] > juce::Time::currentTimeMillis() / 1000.0 - 3.0)
+            {
+                std::cout << "FL REPOND apres " << (int) ((juce::Time::getMillisecondCounterHiRes() - t0) / 1000.0) << " s : " << f.loadFileAsString() << std::endl;
+                return 0;
+            }
+            juce::Thread::sleep (200);
+        }
+        std::cout << "FL n a pas repondu" << std::endl;
+        return 2;
+    }
+
     if (args.contains ("--mix-test"))
         return mixtest::run ([] { pumpMessages(); });
     // Mixer : inserts, effets, envois, sidechain, solo, Master, sampler, projet  (--mixer-test)
@@ -153,6 +183,9 @@ int main (int argc, char** argv)
     // Browser : rangement, écoute, glisser-déposer partout  (--browser-test)
     if (args.contains ("--browser-test"))
         return browsertest::run ([] { pumpMessages(); });
+    // Plein écran, lien avec FL, palette, sampler, mixer façon FL, audio  (--studio-test)
+    if (args.contains ("--studio-test"))
+        return studiotest::run ([] { pumpMessages(); });
 
     auto stateFile = juce::File (arg (args, "--state"));
     auto outFile = juce::File (arg (args, "--out"));
@@ -382,8 +415,7 @@ int main (int argc, char** argv)
     {
         std::unique_ptr<juce::AudioProcessorEditor> ed (proc->createEditorIfNeeded());
         if (args.contains ("--sound-page"))
-            for (auto* c : ed->getChildren())
-                if (auto* page = dynamic_cast<SoundDesignPage*> (c)) { page->setVisible (true); page->open(); }
+            if (auto* led = dynamic_cast<LocalHeartEditor*> (ed.get())) led->showWindow ("sound");
         if (args.contains ("--width")) ed->setSize (arg (args, "--width").getIntValue(), arg (args, "--height", "800").getIntValue());
         for (int i = 0; i < 20; ++i) pumpMessages();
         auto img = ed->createComponentSnapshot (ed->getLocalBounds(), true, 1.0f);

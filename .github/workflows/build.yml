@@ -79,6 +79,13 @@ jobs:
           if [ -f "$LHT.exe" ]; then LHT="$LHT.exe"; fi
           LOCALHEART_SERVER=ws://127.0.0.1:1 "$LHT" --browser-test
 
+      - name: Test (plein écran, lien avec FL, palette, entrée audio et enregistrement)
+        shell: bash
+        run: |
+          LHT=build/lhtest_artefacts/Release/lhtest
+          if [ -f "$LHT.exe" ]; then LHT="$LHT.exe"; fi
+          LOCALHEART_SERVER=ws://127.0.0.1:1 "$LHT" --studio-test
+
       - name: Test (mixer et samples partagés, à plusieurs)
         shell: bash
         run: |

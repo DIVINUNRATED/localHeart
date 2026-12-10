@@ -1,5 +1,6 @@
 #include "EditorParts.h"
 #include "MidiImport.h"
+#include "Icons.h"
 
 using namespace theme;
 
@@ -23,16 +24,15 @@ IconButton::IconButton (const juce::String& tip, juce::Path i, bool f) : juce::B
 
 void IconButton::paintButton (juce::Graphics& g, bool over, bool down)
 {
-    const bool on = getToggleState();
-    auto r = getLocalBounds().toFloat().reduced (2.0f);
-    roundPad (g, r, colour, on, over, down);
-    auto d = r.withSizeKeepingCentre (juce::jmin (r.getWidth(), r.getHeight()), juce::jmin (r.getWidth(), r.getHeight()));
-    auto area = d.reduced (d.getWidth() * 0.32f);
-    auto p = icon;
-    p.applyTransform (p.getTransformToScaleToFit (area, true));
-    g.setColour (on ? juce::Colours::black.withAlpha (0.8f) : (over ? theme::text : theme::dim));
-    if (filled) g.fillPath (p);
-    else g.strokePath (p, juce::PathStrokeType (1.4f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+    // Touche carrée comme la barre du haut : creusée, ou pleine quand elle est allumée ; icône en pixels
+    const bool on = getToggleState() || down;
+    auto r = getLocalBounds().toFloat().reduced (1.0f);
+    g.setColour (on ? colour : (over ? colour.withAlpha (0.14f) : recessCol));
+    g.fillRect (r);
+    g.setColour (on ? colour : faint);
+    g.drawRect (r, 1.0f);
+    const float s = juce::jmin (r.getWidth(), r.getHeight());
+    icons::draw (g, icon, r.withSizeKeepingCentre (s, s).reduced (s * 0.2f), on ? ink : (over ? theme::text : dim));
 }
 
 //==============================================================================

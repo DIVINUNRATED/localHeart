@@ -55,7 +55,8 @@ juce_add_binary_data(lh_assets
         Resources/BarlowCond-600.ttf
         Resources/VT323.ttf
         Resources/wings.png
-        Resources/logo-hand.png)
+        Resources/logo-hand.png
+        Resources/device_localHeart.py)
 set_target_properties(lh_assets PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
 target_sources(localHeart PRIVATE
@@ -85,7 +86,12 @@ target_sources(localHeart PRIVATE
     Source/MixerView.cpp
     Source/ProcessorImport.cpp
     Source/BrowserIndex.cpp
-    Source/BrowserView.cpp)
+    Source/BrowserView.cpp
+    Source/FlBridge.cpp
+    Source/FlLinkPage.cpp
+    Source/ColourPalette.cpp
+    Source/AudioInput.cpp
+    Source/AudioPage.cpp)
 
 if(APPLE)
     target_sources(localHeart PRIVATE Source/WebSocketClient_mac.mm)
@@ -132,6 +138,7 @@ if(LH_BUILD_TESTS)
     target_sources(lhtest PRIVATE Tests/lhtest.cpp)
     # Utilise le code du plugin directement (sans recompiler JUCE une 2e fois)
     target_include_directories(lhtest PRIVATE $<TARGET_PROPERTY:localHeart,INCLUDE_DIRECTORIES>)
-    target_compile_definitions(lhtest PRIVATE $<TARGET_PROPERTY:localHeart,COMPILE_DEFINITIONS>)
+    target_compile_definitions(lhtest PRIVATE $<TARGET_PROPERTY:localHeart,COMPILE_DEFINITIONS>
+                                         LH_TESTS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/Tests")
     target_link_libraries(lhtest PRIVATE localHeart)
 endif()

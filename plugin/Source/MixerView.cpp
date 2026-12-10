@@ -1,4 +1,5 @@
 #include "MixerView.h"
+#include "ColourPalette.h"
 #include "Icons.h"
 #include "DragTypes.h"
 #include "BuiltinFx.h"
@@ -947,9 +948,7 @@ void MixerView::showInsertMenu (int idx)
     if (in == nullptr) return;
     juce::PopupMenu m, colours;
     if (idx != 0) m.addItem (1, "Renommer");
-    colours.addItem (99, u8 ("Couleur par défaut"));
-    for (int i = 0; i < 8; ++i) colours.addColouredItem (100 + i, "Couleur " + juce::String (i + 1), padColour (i));
-    m.addSubMenu ("Couleur", colours);
+    m.addItem (98, u8 ("Couleur…"));
     if (idx != 0)
     {
         m.addItem (2, u8 ("Déplacer à gauche"));
@@ -969,8 +968,14 @@ void MixerView::showInsertMenu (int idx)
         auto order = self.session.insertOrder();
         const int cur = (int) (std::find (order.begin(), order.end(), idx) - order.begin()) - 1;
         if (r == 1) self.renameInsert (idx);
-        if (r == 99) self.edit (idx, [] (lh::Insert& x) { x.colour = 0; });
-        if (r >= 100) self.edit (idx, [r] (lh::Insert& x) { x.colour = padColour (r - 100).getARGB(); });
+        if (r == 98)
+        {
+            const auto at = juce::Rectangle<int> (10, 10).withCentre (juce::Desktop::getMousePosition());
+            ColourPalette::show (self.insertColour (idx), [safe, idx] (juce::Colour c)
+            {
+                if (safe != nullptr) safe->edit (idx, [c] (lh::Insert& x) { x.colour = c.isTransparent() ? 0u : c.getARGB(); });
+            }, self, true, at, true);
+        }
         if (r == 2 && cur > 0) self.proc.mixMoveInsert (idx, cur - 1);
         if (r == 3) self.proc.mixMoveInsert (idx, cur + 1);
         if (r == 4) self.edit (idx, [] (lh::Insert& x) { x.sends.clear(); x.sends[0] = {}; });

@@ -9,7 +9,7 @@ using namespace icons;
 //==============================================================================
 LocalHeartEditor::LocalHeartEditor (LocalHeartProcessor& p)
     : AudioProcessorEditor (p), proc (p), topBar (p), collabBar (p), playlist (p), rack (p), rollPanel (p), instPanel (p), soundPage (p),
-      settings (p.getSession(), workspace), mixerView (p), browserView (p),
+      settings (p, workspace), mixerView (p), browserView (p),
       playlistWin ("playlist", "PLAYLIST", playlist),
       rackWin ("rack", "CHANNEL RACK", rack),
       rollWin ("piano", "PIANO ROLL", rollPanel),
@@ -22,7 +22,24 @@ LocalHeartEditor::LocalHeartEditor (LocalHeartProcessor& p)
     applyUiTheme (*ui);
     laf.refreshColours();
     setLookAndFeel (&laf);
+    root.setLookAndFeel (&laf);        // il garde son style même dans la fenêtre plein écran
     setWantsKeyboardFocus (true);
+    root.setWantsKeyboardFocus (true);
+    root.onPaint = [this] (juce::Graphics& g) { g.fillAll (bg); };
+    root.onPaintOver = [this] (juce::Graphics& g) { paintGrain (g); };
+    root.onResized = [this]
+    {
+        auto r = root.getLocalBounds();
+        topBar.setBounds (r.removeFromTop (TopBar::height));
+        collabBar.setBounds (r.removeFromBottom (CollabBar::height));
+        workspace.setBounds (r);
+    };
+    root.onKey = [this] (const juce::KeyPress& k) { return handleKey (k); };
+    root.fileInterest = [this] (const juce::StringArray& f) { return isInterestedInFileDrag (f); };
+    root.fileDrop = [this] (const juce::StringArray& f, int x, int y) { filesDropped (f, x, y); };
+    root.dragInterest = [this] (const SourceDetails& d) { return isInterestedInDragSource (d); };
+    root.dragDrop = [this] (const SourceDetails& d) { itemDropped (d); };
+    addAndMakeVisible (root);
 
     // --- Barre du haut --------------------------------------------------------
     topBar.windows = { { "browser", u8 ("Browser : plugins, samples, MIDI, projets (Alt+F8)"), browserIcon() },
@@ -36,7 +53,9 @@ LocalHeartEditor::LocalHeartEditor (LocalHeartProcessor& p)
     topBar.toggleWindow = [this] (const juce::String& id) { if (workspace.isOpen (id)) workspace.show (id, false); else showWindow (id); };
     topBar.onFileMenu = [this] (juce::Rectangle<int> r) { showFileMenu (r); };
     topBar.onSettings = [this] { if (workspace.isOpen ("settings")) workspace.show ("settings", false); else showWindow ("settings"); };
-    addAndMakeVisible (topBar);
+    topBar.onFullScreen = [this] { setFullScreen (! isFullScreen()); };
+    topBar.isFullScreen = [this] { return isFullScreen(); };
+    root.addAndMakeVisible (topBar);
     topBar.resized();
 
     collabBar.colourForUser = [this] (const juce::String& id) { return colourForUser (id); };
@@ -45,7 +64,7 @@ LocalHeartEditor::LocalHeartEditor (LocalHeartProcessor& p)
         if (proc.getSession().getUpdater().getState() == lh::Updater::State::manual) juce::URL (lh::Updater::releasePage).launchInDefaultBrowser();
         else showWindow ("settings");
     };
-    addAndMakeVisible (collabBar);
+    root.addAndMakeVisible (collabBar);
 
     // --- Fenêtres --------------------------------------------------------------
     playlist.colourForUser = [this] (const juce::String& id) { return colourForUser (id); };
@@ -110,7 +129,7 @@ LocalHeartEditor::LocalHeartEditor (LocalHeartProcessor& p)
         g.setFont (title (28.0f));
         g.drawText (u8 ("localHeart"), workspace.getLocalBounds().removeFromBottom (60), juce::Justification::centred);
     };
-    addAndMakeVisible (workspace);
+    root.addAndMakeVisible (workspace);
 
     proc.addChangeListener (this);
     proc.getSession().addChangeListener (this);
@@ -121,6 +140,10 @@ LocalHeartEditor::LocalHeartEditor (LocalHeartProcessor& p)
     setResizeLimits (1060, 640, 3200, 2000);
     setSize (juce::jlimit (1060, 3200, ui->getInt ("editorW", 1280)), juce::jlimit (640, 2000, ui->getInt ("editorH", 800)));
     applyUiSettings();
+    // Entrée audio : rouverte si elle l'était (seulement ici, à l'ouverture de la fenêtre : jamais pendant un scan de FL)
+    if (auto* ai = proc.findAudioInput(); (ai != nullptr && ai->isOpen())
+        || (ui->getBool ("audioIn.on", false) && proc.getSession().isMainInstance (&proc)))
+        settings.getAudioPage().setInputOn (true);
     rollPanel.centreOnNotes();
     refresh();
     startTimerHz (30);
@@ -129,12 +152,67 @@ LocalHeartEditor::LocalHeartEditor (LocalHeartProcessor& p)
 
 LocalHeartEditor::~LocalHeartEditor()
 {
+    setFullScreen (false);
     stopTimer();
     proc.removeChangeListener (this);
     proc.getSession().removeChangeListener (this);
     proc.getLibrary().removeChangeListener (this);
     ui->removeChangeListener (this);
+    root.setLookAndFeel (nullptr);
     setLookAndFeel (nullptr);
+}
+
+//==============================================================================
+// Plein écran
+namespace
+{
+    // Fenêtre sans bord qui couvre tout l'écran (barre des menus et Dock masqués sur Mac)
+    struct FullScreenWindow : public juce::Component
+    {
+        FullScreenWindow (juce::Component& content, juce::Rectangle<int> area) : inner (content)
+        {
+            setOpaque (true);
+            addAndMakeVisible (inner);
+            setBounds (area);
+            addToDesktop (juce::ComponentPeer::windowAppearsOnTaskbar);
+            setVisible (true);
+            juce::Desktop::getInstance().setKioskModeComponent (this, false);
+            toFront (true);
+        }
+        ~FullScreenWindow() override
+        {
+            if (juce::Desktop::getInstance().getKioskModeComponent() == this)
+                juce::Desktop::getInstance().setKioskModeComponent (nullptr, false);
+            removeChildComponent (&inner);
+        }
+        void resized() override { inner.setBounds (getLocalBounds()); }
+        void paint (juce::Graphics& g) override { g.fillAll (juce::Colours::black); }
+        juce::Component& inner;
+    };
+}
+
+void LocalHeartEditor::setFullScreen (bool on)
+{
+    if (on == isFullScreen()) return;
+    if (on)
+    {
+        // L'écran où se trouve la fenêtre du plugin
+        const auto* d = juce::Desktop::getInstance().getDisplays().getDisplayForRect (getScreenBounds());
+        const auto area = d != nullptr ? d->totalArea : juce::Desktop::getInstance().getDisplays().getPrimaryDisplay()->totalArea;
+        removeChildComponent (&root);
+        fullWindow = std::make_unique<FullScreenWindow> (root, area);
+        root.grabKeyboardFocus();
+    }
+    else
+    {
+        fullWindow.reset();                       // rend le contenu
+        addAndMakeVisible (root);
+        root.setBounds (getLocalBounds());
+        grabKeyboardFocus();
+    }
+    topBar.refresh();
+    topBar.repaint();
+    repaint();
 }
 
 juce::Colour LocalHeartEditor::colourForUser (const juce::String& id) const
@@ -172,6 +250,7 @@ void LocalHeartEditor::applyUiSettings()
         laf.refreshColours();
         restyle();
         sendLookAndFeelChange();
+        root.sendLookAndFeelChange();
     }
     if (ui->background() != backgroundPath)
     {
@@ -182,6 +261,7 @@ void LocalHeartEditor::applyUiSettings()
     rollPanel.applyToolOrder();
     rollPanel.resized();
     repaint();
+    root.repaint();
     for (auto* c : std::initializer_list<juce::Component*> { &workspace, &playlist, &rack, &rollPanel, &rollPanel.roll, &rollPanel.ruler,
                                                              &rollPanel.lane, &instPanel, &settings, &topBar, &collabBar })
         c->repaint();
@@ -198,26 +278,38 @@ void LocalHeartEditor::restyle()
 void LocalHeartEditor::paint (juce::Graphics& g)
 {
     g.fillAll (bg);
+    if (isFullScreen())
+    {
+        g.setColour (text);
+        g.setFont (caps (15.0f));
+        g.drawFittedText (u8 ("localHeart est en plein écran.\nÉchap ou F11 pour revenir ici (clic ici aussi)."), getLocalBounds().reduced (20),
+                          juce::Justification::centred, 3);
+    }
 }
 
-void LocalHeartEditor::paintOverChildren (juce::Graphics& g)
+void LocalHeartEditor::mouseDown (const juce::MouseEvent&)
+{
+    if (isFullScreen()) setFullScreen (false);
+}
+
+void LocalHeartEditor::paintOverChildren (juce::Graphics&) {}
+
+void LocalHeartEditor::paintGrain (juce::Graphics& g)
 {
     // Usure (grain) par-dessus tout, très légère
     if (ui->crackle() <= 0.02f) return;
-    if (! texture.isValid() || texture.getWidth() < getWidth() || texture.getHeight() < getHeight() || std::abs (textureCrackle - ui->crackle()) > 1.0e-3)
+    const int w = root.getWidth(), h = root.getHeight();
+    if (! texture.isValid() || texture.getWidth() < w || texture.getHeight() < h || std::abs (textureCrackle - ui->crackle()) > 1.0e-3)
     {
         textureCrackle = ui->crackle();
-        texture = makeCrackle (getWidth(), getHeight(), textureCrackle);
+        texture = makeCrackle (w, h, textureCrackle);
     }
     g.drawImageAt (texture, 0, 0);
 }
 
 void LocalHeartEditor::resized()
 {
-    auto r = getLocalBounds();
-    topBar.setBounds (r.removeFromTop (TopBar::height));
-    collabBar.setBounds (r.removeFromBottom (CollabBar::height));
-    workspace.setBounds (r);
+    if (! isFullScreen()) root.setBounds (getLocalBounds());
     if (getWidth() >= 1060 && getHeight() >= 640)
     {
         ui->setQuiet ("editorW", getWidth());
@@ -251,11 +343,22 @@ void LocalHeartEditor::timerCallback()
 
 bool LocalHeartEditor::keyPressed (const juce::KeyPress& k)
 {
+    return handleKey (k);
+}
+
+bool LocalHeartEditor::handleKey (const juce::KeyPress& k)
+{
     const auto m = k.getModifiers();
     const bool c = cmd (m);
     const int code = k.getKeyCode();
     auto is = [&] (char letter) { return c && (code == letter || code == juce::CharacterFunctions::toUpperCase ((juce::juce_wchar) letter)); };
     if (code == juce::KeyPress::spaceKey && ! c) { proc.togglePlay(); return true; }
+    if (code == juce::KeyPress::F11Key || (k.getModifiers().isCommandDown() && k.getModifiers().isCtrlDown() && (code == 'F' || code == 'f')))
+    {
+        setFullScreen (! isFullScreen());
+        return true;
+    }
+    if (code == juce::KeyPress::escapeKey && isFullScreen()) { setFullScreen (false); return true; }
     if (is ('z') && m.isShiftDown()) { proc.redo(); return true; }
     if (is ('z')) { proc.undo(); return true; }
     if (is ('y')) { proc.redo(); return true; }

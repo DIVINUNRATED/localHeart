@@ -90,6 +90,8 @@ void TopBar::resized()
     add (metro, 34, 0, 14);
     add (patPrev, 22, 0, 2); add (patName, 150, 0, 2); add (patNext, 22, 0, 2); add (patAdd, 26, 0, 14);
     add (counter, 112, 0, 14);
+    hits.push_back ({ full, 0, r.removeFromRight (34) });
+    r.removeFromRight (10);
     const int n = (int) windows.size();
     auto wr = r.removeFromRight (juce::jmin (r.getWidth(), n * 38));
     for (int i = 0; i < n; ++i) hits.push_back ({ win, i, wr.removeFromLeft (38).reduced (2, 0) });
@@ -136,6 +138,13 @@ void TopBar::paint (juce::Graphics& g)
         {
             case file:     box (false); label (u8 ("FICHIER ▾"), false); break;
             case settings: box (false); draw (g, gearIcon(), r.reduced (7.0f), text); break;
+            case full:
+            {
+                const bool on = isFullScreen && isFullScreen();
+                box (on);
+                draw (g, fullScreenIcon (on), r.reduced (8.0f), on ? ink : text);
+                break;
+            }
             case play:
             {
                 const bool on = proc.isPlaying() || s.getTransportCmd().playing;
@@ -194,6 +203,7 @@ juce::String TopBar::getTooltip()
     {
         case file:     return u8 ("Nouveau, ouvrir, enregistrer un projet .lh4, importer / exporter du MIDI");
         case settings: return u8 ("Paramètres : couleurs, interface, fenêtres, raccourcis, serveur");
+        case full:     return u8 ("Plein écran on / off (F11 ou Ctrl+Cmd+F, Échap pour sortir)");
         case play:     return fl ? u8 ("FL joue : c'est son transport qui mène") : u8 ("Lecture / pause (Espace)");
         case stop:     return fl ? u8 ("FL joue : arrête-le depuis FL") : u8 ("Stop : retour au repère de départ");
         case rec:      return u8 ("Enregistrer : les notes jouées au clavier MIDI (dans FL) s'écrivent dans le pattern");
@@ -251,6 +261,7 @@ void TopBar::mouseDown (const juce::MouseEvent& e)
     {
         case file:     if (onFileMenu) onFileMenu (localAreaToGlobal (h->r)); break;
         case settings: if (onSettings) onSettings(); break;
+        case full:     if (onFullScreen) onFullScreen(); break;
         case play:     if (s.getTransportCmd().playing) proc.pause(); else proc.play(); break;
         case stop:     proc.stop(); break;
         case rec:      s.setRecording (! s.isRecording()); break;

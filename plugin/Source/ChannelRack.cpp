@@ -3,6 +3,9 @@
 #include "BrowserIndex.h"
 #include "Icons.h"
 #include "MidiImport.h"
+#include "BuiltinFx.h"
+#include "ColourPalette.h"
+#include "SampleStore.h"
 
 using namespace theme;
 using namespace icons;
@@ -268,6 +271,15 @@ void ChannelRackView::paint (juce::Graphics& g)
         g.setFont (font (10.5f));
         g.setColour (nameCol.withAlpha (0.75f));
         g.drawFittedText (inst, nb.reduced (6, 0).withTrimmedTop (nb.getHeight() / 2 + 1), juce::Justification::topLeft, 1, 0.8f);
+        // Liée à un channel de FL (même nom) : ses notes y sont en pas, FL la joue pendant sa lecture
+        if (proc.getFlBridge().isLinked (names[i]))
+        {
+            auto fb = juce::Rectangle<int> (nb.getRight() - 24, nb.getBottom() - 15, 20, 12);
+            g.setColour (nameCol);
+            g.drawRect (fb, 1);
+            g.setFont (caps (9.5f));
+            g.drawText ("FL", fb, juce::Justification::centred);
+        }
         // Qui est dessus
         int ux = nb.getRight() - 8;
         for (auto& [uid, u] : s.getUsers())
@@ -432,10 +444,25 @@ void ChannelRackView::mouseDoubleClick (const juce::MouseEvent& e)
 
 void ChannelRackView::exportDrag (const juce::String& track)
 {
-    // Glisser le nom vers FL : les notes du pattern en cours, en fichier MIDI
     auto& s = proc.getSession();
     auto* t = s.getTrack (track);
     if (t == nullptr) return;
+    // Piste sampler : son fichier, au nom de la piste. FL en fait un channel du même nom, que le lien relie tout seul.
+    for (auto& sl : t->slots)
+        if (sl.used)
+            if (const auto sid = lh::builtin::sampleOfState (sl.state); sid.isNotEmpty() && s.getSamples().hasFile (sid))
+            {
+                const auto src = s.getSamples().fileFor (sid);
+                auto file = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("localHeart")
+                                .getChildFile (juce::File::createLegalFileName (track) + src.getFileExtension());
+                file.getParentDirectory().createDirectory();
+                if (src.copyFileTo (file))
+                {
+                    juce::DragAndDropContainer::performExternalDragDropOfFiles ({ file.getFullPathName() }, false, this);
+                    return;
+                }
+            }
+    // Sinon : les notes du pattern en cours, en fichier MIDI
     auto arranged = s.arrange (*t, false, s.getCurrentPattern());
     if (arranged.notes.empty()) return;
     auto file = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("localHeart")
@@ -452,16 +479,7 @@ void ChannelRackView::channelMenu (const juce::String& track)
     m.addItem (1, "Piano roll");
     m.addItem (2, "Instrument et effets");
     m.addItem (3, "Renommer");
-    juce::PopupMenu cols;
-    for (int i = 0; i < 8; ++i)
-    {
-        juce::PopupMenu::Item it (juce::String::fromUTF8 ("\xe2\x96\xa0  Couleur ") + juce::String (i + 1));
-        it.itemID = 100 + i;
-        it.colour = padColour (i);
-        cols.addItem (it);
-    }
-    cols.addItem (99, "Automatique");
-    m.addSubMenu ("Couleur", cols);
+    m.addItem (98, juce::String::fromUTF8 ("Couleur…"));
     m.addSeparator();
     m.addItem (4, "Solo", true, s.isSolo (track));
     m.addItem (5, "Muet", true, s.isMuted (track));
@@ -490,8 +508,16 @@ void ChannelRackView::channelMenu (const juce::String& track)
                 proc.setTrackId (aw->getTextEditorContents ("name"));
             }), true);
         }
-        if ((r == 99 || (r >= 100 && r < 108)) && t != nullptr)
-            proc.setChannelOf (track, t->chVol, t->chPan, t->chPitch, r == 99 ? 0 : (juce::int64) padColour (r - 100).getARGB());
+        if (r == 98 && t != nullptr)
+        {
+            const auto at = juce::Rectangle<int> (10, 10).withCentre (juce::Desktop::getMousePosition());
+            ColourPalette::show (channelColour (*t, channels().indexOf (track)), [this, track, safe] (juce::Colour c)
+            {
+                if (safe == nullptr) return;
+                if (auto* tt = proc.getSession().getTrack (track))
+                    proc.setChannelOf (track, tt->chVol, tt->chPan, tt->chPitch, c.isTransparent() ? 0 : (juce::int64) c.getARGB());
+            }, *this, true, at, true);
+        }
         if (r == 4) se.toggleSolo (track, true);
         if (r == 5) se.setMuted (track, ! se.isMuted (track));
         if (r == 6) se.playAll();

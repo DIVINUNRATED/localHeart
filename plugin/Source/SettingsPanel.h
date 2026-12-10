@@ -2,8 +2,11 @@
 #include <juce_gui_extra/juce_gui_extra.h>
 #include "Session.h"
 #include "Theme.h"
+#include "FlLinkPage.h"
+#include "AudioPage.h"
 
 class Workspace;
+class LocalHeartProcessor;
 
 //==============================================================================
 // Paramètres (roue dentée de la barre du haut) : Apparence, Interface, Fenêtres, Raccourcis, Serveur.
@@ -11,7 +14,10 @@ class Workspace;
 class SettingsPanel : public juce::Component, private juce::Timer
 {
 public:
-    SettingsPanel (lh::Session&, Workspace&);
+    SettingsPanel (LocalHeartProcessor&, Workspace&);
+    FlLinkPage& getFlPage()                         { return flPage; }
+    AudioPage& getAudioPage()                       { return audioPage; }
+    void showTab (int t)                            { setTab (t); }
     ~SettingsPanel() override;
 
     std::function<void (bool)> setToolbarEdit;     // « Déplacer les outils du piano roll »
@@ -24,13 +30,13 @@ public:
     void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
 
     static const juce::StringArray& shortcutList();
+    juce::Rectangle<int> swatchRect (int slot) const;
 
 private:
     void timerCallback() override;
     void setTab (int);
     void syncControls();
     void pickColour (int slot, juce::Rectangle<int> screenArea);
-    juce::Rectangle<int> swatchRect (int slot) const;
     juce::Rectangle<int> resetRect (int slot) const;
     juce::Rectangle<int> presetRect (int i) const;
 
@@ -38,7 +44,7 @@ private:
     Workspace& workspace;
     juce::SharedResourcePointer<UiSettings> ui;
     int tab = 0, scroll = 0, hoverSlot = -1;
-    std::array<juce::Rectangle<int>, 5> tabRects;
+    std::array<juce::Rectangle<int>, 8> tabRects;
     juce::Rectangle<int> content;
 
     // Apparence
@@ -58,6 +64,9 @@ private:
     juce::TextButton serverOk { "OK" }, serverReset { u8x ("Par défaut") }, autoBtn, pageBtn { u8x ("Page de téléchargement") };
     juce::Label serverLbl, updatesLbl;
     juce::String updateLine;
+    // FL Studio
+    FlLinkPage flPage;
+    AudioPage audioPage;
 
     static juce::String u8x (const char* s) { return juce::String::fromUTF8 (s); }
 };

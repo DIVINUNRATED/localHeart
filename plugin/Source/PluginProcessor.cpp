@@ -20,6 +20,7 @@ LocalHeartProcessor::LocalHeartProcessor()
     trackId = defaultTrackName();
     session->ensureTrack (trackId);
     mixer = std::make_unique<lh::MixerEngine> (*session, *library);
+    flBridge = std::make_unique<lh::FlBridge> (*this);
     scratch.prepare (4096);
     syncEngines();
     session->addInstance (this);
@@ -29,6 +30,8 @@ LocalHeartProcessor::LocalHeartProcessor()
 LocalHeartProcessor::~LocalHeartProcessor()
 {
     stopTimer();
+    audioInPtr = nullptr;
+    audioIn.reset();
     syncing = true;
     session->removeInstance (this);
     {
@@ -38,6 +41,7 @@ LocalHeartProcessor::~LocalHeartProcessor()
     }
     current = nullptr;
     engines.clear();
+    flBridge.reset();
     mixer.reset();
 }
 
@@ -278,7 +282,7 @@ void LocalHeartProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::
         mixer->begin (n);
         {
             const juce::SpinLock::ScopedLockType sl (engineLock);    // le thread message ne le tient que le temps d'un échange
-            const lh::TrackEngine::Transport t { playing, ppq, bpm, head };
+            const lh::TrackEngine::Transport t { playing, ppq, bpm, head, localPlaying.load() };
             for (auto* e : audioEngines)
                 e->process (mixer->input (e->getInsert()), n, t, e == audioCurrent ? midi : noMidi, scratch);
         }
@@ -286,8 +290,54 @@ void LocalHeartProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::
     }
     if (session->isMainInstance (this))
         renderMetronome (buffer, n, playing && session->isMetronomeOn() ? ppq : -1.0, bpm);
+    // Entrée audio : REC + lecture + entrée armée = prise ; écoute ajoutée à la sortie
+    if (auto* ai = audioInPtr.load())
+    {
+        ai->transport (playing && session->isRecording() && ai->armed.load(), ppq, n);
+        ai->addMonitor (buffer, n, currentSampleRate);
+    }
     renderPreview (buffer, n);
     midi.clear();
+}
+
+lh::AudioInput& LocalHeartProcessor::getAudioInput()
+{
+    if (audioIn == nullptr)
+    {
+        audioIn = std::make_unique<lh::AudioInput>();
+        audioInPtr = audioIn.get();
+    }
+    return *audioIn;
+}
+
+void LocalHeartProcessor::placeTake (const lh::AudioInput::Take& t)
+{
+    // La prise devient une piste sampler « Micro », jouée par un clip à l'endroit où l'enregistrement a commencé
+    const double beat = displayBeatOf (t.startPpq);
+    const double len = t.seconds * getTempo() / 60.0;
+    int lane = 0;
+    for (; lane < 499; ++lane)
+    {
+        bool busy = false;
+        for (auto& [id, c] : session->getClips())
+            if (c.lane == lane && c.start < beat + len && beat < c.start + c.len) { busy = true; break; }
+        if (! busy) break;
+    }
+    const auto named = t.file.getSiblingFile (juce::File::createLegalFileName (newTrackName ("Micro")) + ".wav");
+    named.deleteFile();
+    juce::String err;
+    if (t.file.moveFileTo (named))
+    {
+        if (addAudioClip (named, lane, beat, err).isNotEmpty())
+            lastTake = juce::String::fromUTF8 ("Prise posée : « ") + named.getFileNameWithoutExtension() + juce::String::fromUTF8 (" », piste ")
+                       + juce::String (lane + 1) + ", temps " + juce::String (beat + 1.0, 2) + " (" + juce::String (t.seconds, 1) + " s)";
+        else
+            lastTake = juce::String::fromUTF8 ("Prise perdue : ") + err;
+        named.deleteFile();
+    }
+    else
+        lastTake = juce::String::fromUTF8 ("Prise perdue : fichier introuvable");
+    sendChangeMessage();
 }
 
 void LocalHeartProcessor::renderMetronome (juce::AudioBuffer<float>& buffer, int n, double ppq, double bpm)
@@ -342,7 +392,11 @@ double LocalHeartProcessor::playLength() const
 
 double LocalHeartProcessor::getDisplayBeat() const
 {
-    const double ppq = isPlaying() ? ppqNow.load() : session->getTransportCmd().pos;
+    return displayBeatOf (isPlaying() ? ppqNow.load() : session->getTransportCmd().pos);
+}
+
+double LocalHeartProcessor::displayBeatOf (double ppq) const
+{
     if (regionOn)
         return regionStart + std::fmod (std::fmod (ppq, regionLen) + regionLen, regionLen);
     const double L = playLength();
@@ -830,6 +884,8 @@ void LocalHeartProcessor::liveAudio (const juce::var& header, const char* data, 
 void LocalHeartProcessor::timerCallback()
 {
     const auto now = juce::Time::getMillisecondCounter();
+    if (audioIn != nullptr)
+        if (lh::AudioInput::Take t; audioIn->poll (t)) placeTake (t);
     if (auditionPitch >= 0 && now >= auditionEnd) auditionPitch = -1;
 
     syncEngines();
@@ -850,6 +906,9 @@ void LocalHeartProcessor::timerCallback()
     if (session->getStatus() == lh::Session::Status::online && session->getSharedBpm() <= 0.0 && bpmNow.load() > 0.0)
         session->setSharedBpm (bpmNow.load());
 
+    // Piste qui a son channel dans FL (même nom) : c'est FL qui la joue pendant sa lecture
+    const bool flPlays = lh::FlBridge::option ("flPlays");
+    for (auto& e : engines) e->flLinked = flPlays && flBridge->isLinked (e->getTrackId());
     for (auto& e : engines) e->tick();
     mixer->tick();
 

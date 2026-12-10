@@ -17,6 +17,8 @@ public:
     std::function<void (const juce::String&)> toggleWindow;
     std::function<void (juce::Rectangle<int> screenArea)> onFileMenu;
     std::function<void()> onSettings;
+    std::function<void()> onFullScreen;
+    std::function<bool()> isFullScreen;
 
     /** Appelé 30 fois / s : compteur, voyants */
     void animate();
@@ -32,9 +34,10 @@ public:
     juce::String getTooltip() override;
 
     static constexpr int height = 46;
+    juce::Rectangle<int> fullScreenButton() const { for (auto& h : hits) if (h.item == full) return h.r; return {}; }
 
 private:
-    enum Item { none, file, settings, play, stop, rec, pat, song, metro, patPrev, patName, patNext, patAdd, counter, win };
+    enum Item { none, file, settings, play, stop, rec, pat, song, metro, patPrev, patName, patNext, patAdd, counter, win, full };
     struct Hit { Item item; int index; juce::Rectangle<int> r; };
     std::vector<Hit> hits;
     const Hit* hitAt (juce::Point<int>) const;

@@ -5,6 +5,8 @@
 #include "PluginLibrary.h"
 #include "TrackEngine.h"
 #include "MixerEngine.h"
+#include "FlBridge.h"
+#include "AudioInput.h"
 
 class LocalHeartProcessor : public juce::AudioProcessor,
                             public lh::InstanceListener,
@@ -54,6 +56,14 @@ public:
     lh::Session& getSession()          { return *session; }
     lh::PluginLibrary& getLibrary()    { return *library; }
     lh::MixerEngine& getMixer()        { return *mixer; }
+    lh::FlBridge& getFlBridge()        { return *flBridge; }
+    /** Entrée audio (micro, entrées analogiques) : créée à la première demande, propre à cette instance */
+    lh::AudioInput& getAudioInput();
+    lh::AudioInput* findAudioInput() const   { return audioInPtr.load(); }
+    /** Dernière prise posée (ou l'erreur) */
+    juce::String getLastTake() const         { return lastTake; }
+    /** Position dans la playlist / le pattern qui correspond à une position de lecture */
+    double displayBeatOf (double ppq) const;
     lh::Track& getTrack()              { return session->ensureTrack (trackId); }
     lh::TrackEngine& open()            { return *current; }
 
@@ -198,6 +208,9 @@ private:
     void engineChanged (lh::TrackEngine& e) override            { if (&e == current) sendChangeMessage(); }
 
     void timerCallback() override;
+public:
+    void timerCallbackForTests()             { timerCallback(); }
+private:
     /** Crée / enlève les moteurs pour que chaque piste de la room en ait un (et un seul dans ce FL). */
     void syncEngines();
     lh::TrackEngine* findEngine (const juce::String& id) const;
@@ -207,6 +220,11 @@ private:
     juce::SharedResourcePointer<lh::Session> session;
     juce::SharedResourcePointer<lh::PluginLibrary> library;
     std::unique_ptr<lh::MixerEngine> mixer;
+    std::unique_ptr<lh::FlBridge> flBridge;
+    std::unique_ptr<lh::AudioInput> audioIn;
+    std::atomic<lh::AudioInput*> audioInPtr { nullptr };
+    juce::String lastTake;
+    void placeTake (const lh::AudioInput::Take&);
 
     juce::String trackId;
     std::vector<std::unique_ptr<lh::TrackEngine>> engines;

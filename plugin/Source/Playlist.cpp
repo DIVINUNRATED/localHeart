@@ -1,5 +1,6 @@
 #include "Playlist.h"
 #include "DragTypes.h"
+#include "ColourPalette.h"
 #include "BuiltinFx.h"
 #include "SampleStore.h"
 #include "BrowserIndex.h"
@@ -1040,22 +1041,12 @@ bool PlaylistView::keyPressed (const juce::KeyPress& k)
 }
 
 //==============================================================================
-void PlaylistView::colourMenu (std::function<void (juce::uint32)> apply, juce::Component* target)
+void PlaylistView::colourMenu (std::function<void (juce::uint32)> apply, juce::Component* target, juce::Colour current)
 {
-    juce::PopupMenu m;
-    m.addItem (1000, "Automatique");
-    for (int i = 0; i < (int) std::size (swatches); ++i)
-    {
-        juce::PopupMenu::Item it (juce::String::fromUTF8 ("\xe2\x96\xa0  ") + swatchNames[i]);
-        it.itemID = i + 1;
-        it.colour = juce::Colour (swatches[i]);
-        m.addItem (it);
-    }
-    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (target).withMousePosition(), [apply] (int r)
-    {
-        if (r == 1000) apply (0);
-        else if (r > 0) apply (swatches[r - 1]);
-    });
+    // Palette : nuancier, récentes, sur mesure ; « automatique » remet la couleur par défaut
+    const auto at = juce::Rectangle<int> (10, 10).withCentre (juce::Desktop::getMousePosition());
+    ColourPalette::show (current, [apply] (juce::Colour c) { apply (c.isTransparent() ? 0u : c.getARGB()); },
+                         target != nullptr ? *target : *this, true, at, true);
 }
 
 void PlaylistView::renamePattern (const juce::String& id)
@@ -1112,7 +1103,7 @@ void PlaylistView::patternMenu (const juce::String& id)
         if (r == 3) colourMenu ([this, id] (juce::uint32 c)
         {
             if (auto* p = proc.getSession().findPattern (id)) { auto q = *p; q.colour = c; proc.getSession().setPattern (q); }
-        }, this);
+        }, this, se.patternColour (id));
         if (r == 4) se.setCurrentPattern (se.clonePattern (id));
         if (r == 5)
             juce::AlertWindow::showOkCancelBox (juce::MessageBoxIconType::QuestionIcon, "Supprimer le pattern ?",

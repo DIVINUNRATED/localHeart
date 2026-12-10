@@ -101,7 +101,7 @@ private:
     void renameLane (int lane);
     juce::String placeClip (const juce::String& pat, int lane, double start);
     void cutClip (const lh::Clip&, double at);
-    void colourMenu (std::function<void (juce::uint32)> apply, juce::Component* target);
+    void colourMenu (std::function<void (juce::uint32)> apply, juce::Component* target, juce::Colour current = {});
     juce::Rectangle<int> toolButton (int i) const;
     int toolAt (juce::Point<int>) const;
 

@@ -1,4 +1,6 @@
 #include "SettingsPanel.h"
+#include "PluginProcessor.h"
+#include "ColourPalette.h"
 #include "Workspace.h"
 #include "Icons.h"
 
@@ -7,26 +9,10 @@ using namespace icons;
 
 namespace
 {
-    const char* tabNames[] = { "APPARENCE", "INTERFACE", u8"FENÊTRES", "RACCOURCIS", "SERVEUR" };
+    const char* tabNames[] = { "APPARENCE", "INTERFACE", u8"FENÊTRES", "RACCOURCIS", "SERVEUR", "FL STUDIO", "AUDIO" };
+    constexpr int numTabs = 7;
     constexpr int presetH = 30, slotH = 30;
 
-    // Sélecteur de couleur : chaque changement s'applique tout de suite
-    struct ColourPick : juce::Component, juce::ChangeListener
-    {
-        ColourPick (juce::Colour c, std::function<void (juce::Colour)> f) : apply (std::move (f))
-        {
-            sel.setCurrentColour (c, juce::dontSendNotification);
-            sel.addChangeListener (this);
-            addAndMakeVisible (sel);
-            setSize (300, 300);
-        }
-        ~ColourPick() override { sel.removeChangeListener (this); }
-        void resized() override { sel.setBounds (getLocalBounds()); }
-        void changeListenerCallback (juce::ChangeBroadcaster*) override { if (apply) apply (sel.getCurrentColour()); }
-        juce::ColourSelector sel { juce::ColourSelector::showColourAtTop | juce::ColourSelector::showSliders | juce::ColourSelector::showColourspace
-                                   | juce::ColourSelector::editableColour };
-        std::function<void (juce::Colour)> apply;
-    };
 }
 
 const juce::StringArray& SettingsPanel::shortcutList()
@@ -69,8 +55,10 @@ const juce::StringArray& SettingsPanel::shortcutList()
     return s;
 }
 
-SettingsPanel::SettingsPanel (lh::Session& s, Workspace& w) : session (s), workspace (w)
+SettingsPanel::SettingsPanel (LocalHeartProcessor& p, Workspace& w) : session (p.getSession()), workspace (w), flPage (p), audioPage (p)
 {
+    addChildComponent (flPage);
+    addChildComponent (audioPage);
     auto label = [this] (juce::Label& l, const juce::String& t)
     {
         l.setText (t, juce::dontSendNotification);
@@ -186,7 +174,7 @@ void SettingsPanel::timerCallback()
 
 void SettingsPanel::setTab (int t)
 {
-    tab = juce::jlimit (0, 4, t);
+    tab = juce::jlimit (0, numTabs - 1, t);
     scroll = 0;
     ui->setQuiet ("settingsTab", tab);
     resetColours.setVisible (tab == 0);
@@ -196,6 +184,8 @@ void SettingsPanel::setTab (int t)
         c->setVisible (tab == 2);
     for (auto* c : std::initializer_list<juce::Component*> { &serverLbl, &updatesLbl, &serverEdit, &serverOk, &serverReset, &autoBtn, &pageBtn })
         c->setVisible (tab == 4);
+    flPage.setVisible (tab == 5);
+    audioPage.setVisible (tab == 6);
     syncControls();
     resized();
     repaint();
@@ -245,8 +235,8 @@ void SettingsPanel::resized()
 {
     auto r = getLocalBounds().reduced (14, 10);
     auto tabsRow = r.removeFromTop (30);
-    const int tw = tabsRow.getWidth() / 5;
-    for (int i = 0; i < 5; ++i) tabRects[(size_t) i] = tabsRow.removeFromLeft (tw);
+    const int tw = tabsRow.getWidth() / numTabs;
+    for (int i = 0; i < numTabs; ++i) tabRects[(size_t) i] = tabsRow.removeFromLeft (tw);
     r.removeFromTop (12);
     content = r;
 
@@ -294,6 +284,10 @@ void SettingsPanel::resized()
         startupLbl.setBounds (c.removeFromTop (18));
         startupBox.setBounds (c.removeFromTop (30).withWidth (300));
     }
+    else if (tab == 5)
+        flPage.setBounds (content);
+    else if (tab == 6)
+        audioPage.setBounds (content);
     else if (tab == 4)
     {
         auto c = content;
@@ -317,7 +311,7 @@ void SettingsPanel::resized()
 void SettingsPanel::paint (juce::Graphics& g)
 {
     g.fillAll (panel);
-    for (int i = 0; i < 5; ++i)
+    for (int i = 0; i < numTabs; ++i)
     {
         auto r = tabRects[(size_t) i];
         const bool on = i == tab;
@@ -423,7 +417,7 @@ void SettingsPanel::mouseWheelMove (const juce::MouseEvent&, const juce::MouseWh
 
 void SettingsPanel::mouseDown (const juce::MouseEvent& e)
 {
-    for (int i = 0; i < 5; ++i)
+    for (int i = 0; i < numTabs; ++i)
         if (tabRects[(size_t) i].contains (e.getPosition())) { setTab (i); return; }
     if (tab != 0 || ! content.contains (e.getPosition())) return;
     for (int i = 0; i < (int) themePresets().size(); ++i)
@@ -454,12 +448,10 @@ void SettingsPanel::pickColour (int slot, juce::Rectangle<int> screenArea)
     auto c = *slots[(size_t) slot].target;
     if (c.getARGB() == 0) c = text;
     juce::Component::SafePointer<SettingsPanel> safe (this);
-    auto pick = std::make_unique<ColourPick> (c, [safe, key] (juce::Colour col)
+    ColourPalette::show (c, [safe, key] (juce::Colour col)
     {
         if (safe == nullptr) return;
         safe->ui->set (key, col.withAlpha (1.0f).toString());
         safe->repaint();
-    });
-    auto* top = getTopLevelComponent();
-    juce::CallOutBox::launchAsynchronously (std::move (pick), top->getLocalArea (nullptr, screenArea), top);
+    }, *this, false, screenArea);
 }

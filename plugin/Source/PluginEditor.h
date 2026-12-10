@@ -78,6 +78,7 @@ public:
     PlaylistView& getPlaylist()        { return playlist; }
     ChannelRackView& getChannelRack()  { return rack; }
     MixerView& getMixerView()          { return mixerView; }
+    SoundDesignPage& getSoundPage()    { return soundPage; }
     BrowserView& getBrowser()          { return browserView; }
     SettingsPanel& getSettings()       { return settings; }
 

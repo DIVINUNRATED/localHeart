@@ -539,6 +539,21 @@ inline int run (const std::function<void()>& pumpOnce)
     std::cout << "--- sampler" << std::endl;
     sampler (*r, *ed, pump);
 
+    // Sound Design : capture (rendu des modules)
+    if (juce::SystemStats::getEnvironmentVariable ("LH_SOUND_SNAPSHOT", {}).isNotEmpty())
+    {
+        ed->showWindow ("sound");
+        for (int i = 0; i < 30; ++i) pump();
+        snapshot (ed->getSoundPage(), "LH_SOUND_SNAPSHOT");
+        if (const auto studio = juce::SystemStats::getEnvironmentVariable ("LH_STUDIO_SNAPSHOT", {}); studio.isNotEmpty())
+        {
+            r->lh.setPatch (lh::mod::Patch::makePreset (5));      // les appareils « studio »
+            ed->getSoundPage().open();
+            for (int i = 0; i < 30; ++i) pump();
+            snapshot (ed->getSoundPage(), "LH_STUDIO_SNAPSHOT");
+        }
+    }
+
     edp.reset();
     r.reset();
     std::cout << "STUDIO : " << failures << " echec(s)" << std::endl;

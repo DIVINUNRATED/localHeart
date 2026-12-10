@@ -4,6 +4,7 @@
 #include "Session.h"
 #include "PluginLibrary.h"
 #include "TrackEngine.h"
+#include "MixerEngine.h"
 
 class LocalHeartProcessor : public juce::AudioProcessor,
                             public lh::InstanceListener,
@@ -52,6 +53,7 @@ public:
     // Tout ce qui suit concerne la piste ouverte, sauf mention contraire.
     lh::Session& getSession()          { return *session; }
     lh::PluginLibrary& getLibrary()    { return *library; }
+    lh::MixerEngine& getMixer()        { return *mixer; }
     lh::Track& getTrack()              { return session->ensureTrack (trackId); }
     lh::TrackEngine& open()            { return *current; }
 
@@ -93,6 +95,38 @@ public:
     void setChannel (float vol, float pan, float pitch);
     /** Contrôles d'une piste quelconque (channel rack). colour : -1 = inchangée */
     void setChannelOf (const juce::String& track, float vol, float pan, float pitch, juce::int64 colour = -1);
+    /** Envoie la piste dans un insert du mixer (0 = Master) */
+    void setInsertOf (const juce::String& track, int insert);
+
+    //== Mixer : actions de l'utilisateur (annulables, partagées) ======================
+    int mixAddInsert();
+    void mixSetInsert (int idx, const lh::Insert& next);
+    void mixDeleteInsert (int idx);
+    bool mixLoadFx (int idx, int slot, const juce::PluginDescription&, juce::String& error);
+    void mixRemoveFx (int idx, int slot);
+    void mixFxOpt (int idx, int slot, bool on, float mix);
+    void mixMoveFx (int idx, int fromPos, int toPos);
+    void mixSetSend (int from, int to, bool on, float level, bool sidechain);
+    /** Place l'insert à cette position dans le mixer (0 = juste après le Master) */
+    void mixMoveInsert (int idx, int newPos);
+
+    //== Import (Browser, Finder) ==================================================
+    juce::String newTrackName (const juce::String& base) const;
+    /** Nouvelle piste avec cet instrument ; renvoie son nom */
+    juce::String addInstrumentTrack (const juce::PluginDescription&);
+    /** Nouvelle piste « sampler » qui joue ce fichier (partagé avec la room) */
+    juce::String addSampleTrack (const juce::File&, juce::String& error);
+    /** Remplace le sample d'une piste sampler ; false si la piste n'a pas de sampler */
+    bool setTrackSample (const juce::String& track, const juce::File&, juce::String& error);
+    /** Son long dans la playlist : piste sampler + pattern qui le joue en entier, posé à cet endroit */
+    juce::String addAudioClip (const juce::File&, int lane, double beat, juce::String& error);
+    /** Durée d'un fichier audio, en temps au tempo actuel */
+    double fileBeats (const juce::File&) const;
+    /** Écoute d'un fichier (re-clic : arrêt) */
+    void previewFile (const juce::File&);
+    void stopPreview();
+    bool isPreviewing() const;
+    juce::File getPreviewFile() const        { return previewPath; }
 
     /** Zone de boucle locale (sélection dans la règle). Chacun a la sienne : ça ne gêne pas l'autre. */
     void setRegion (double startBeat, double lengthBeats, bool enabled);
@@ -107,6 +141,9 @@ public:
     /** Ouvre un projet (remplace celui de la room). Rend un message à montrer, vide si tout va bien. */
     juce::String loadProject (const juce::File&);
     void newProject();
+    /** Samples utilisés par un projet (.lh4) et le dossier où ils sont copiés */
+    static juce::StringArray samplesUsedIn (const juce::var& project);
+    static juce::File samplesFolderFor (const juce::File& project);
     juce::File getProjectFile() const   { return projectFile; }
     /** Position de lecture dans le pattern en cours (mode song : dans son clip sous la tête), -1 si aucun */
     double patternBeat() const;
@@ -169,6 +206,7 @@ private:
 
     juce::SharedResourcePointer<lh::Session> session;
     juce::SharedResourcePointer<lh::PluginLibrary> library;
+    std::unique_ptr<lh::MixerEngine> mixer;
 
     juce::String trackId;
     std::vector<std::unique_ptr<lh::TrackEngine>> engines;
@@ -247,6 +285,17 @@ private:
 
     // Thread audio
     lh::TrackEngine::Scratch scratch;
+
+    // Écoute d'un fichier du Browser
+    struct Preview { juce::AudioBuffer<float> audio; double rate = 44100.0; };
+    juce::SpinLock previewLock;
+    std::shared_ptr<Preview> preview;
+    double previewPos = 0.0;
+    std::atomic<bool> previewDone { false };
+    std::atomic<int> previewGen { 0 };
+    juce::File previewPath;
+    juce::ThreadPool previewPool { 1 };
+    void renderPreview (juce::AudioBuffer<float>&, int n);
     juce::MidiBuffer noMidi;
     double currentSampleRate = 48000.0;
     int currentBlockSize = 512;

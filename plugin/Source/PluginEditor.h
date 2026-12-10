@@ -11,6 +11,8 @@
 #include "InstrumentPanel.h"
 #include "SettingsPanel.h"
 #include "SoundDesign.h"
+#include "MixerView.h"
+#include "BrowserView.h"
 
 //==============================================================================
 // Fenêtre principale : barre du haut (fichier, transport, patterns…), espace de travail
@@ -18,6 +20,7 @@
 // paramètres) et barre de collaboration en bas.
 class LocalHeartEditor : public juce::AudioProcessorEditor,
                          public juce::DragAndDropContainer,
+                         public juce::DragAndDropTarget,
                          public juce::FileDragAndDropTarget,
                          private juce::ChangeListener,
                          private juce::Timer
@@ -32,12 +35,17 @@ public:
     bool keyPressed (const juce::KeyPress&) override;
     bool isInterestedInFileDrag (const juce::StringArray&) override;
     void filesDropped (const juce::StringArray&, int x, int y) override;
+    // Ce qui est lâché depuis le Browser ailleurs que sur une fenêtre qui le prend (.lh4 : ouvrir…)
+    bool isInterestedInDragSource (const SourceDetails&) override;
+    void itemDropped (const SourceDetails&) override;
 
     // Accès (tests)
     Workspace& getWorkspace()          { return workspace; }
     RollPanel& getRollPanel()          { return rollPanel; }
     PlaylistView& getPlaylist()        { return playlist; }
     ChannelRackView& getChannelRack()  { return rack; }
+    MixerView& getMixerView()          { return mixerView; }
+    BrowserView& getBrowser()          { return browserView; }
 
     // Fichier
     void newProject();
@@ -55,7 +63,9 @@ private:
     void applyUiSettings();
     void restyle();
     void showFileMenu (juce::Rectangle<int> screenArea);
+public:
     void showWindow (const juce::String& id);
+private:
     void addRecent (const juce::File&);
     juce::Colour colourForUser (const juce::String& id) const;
 
@@ -76,7 +86,9 @@ private:
     InstrumentPanel instPanel;
     SoundDesignPage soundPage;
     SettingsPanel settings;
-    PanelWindow playlistWin, rackWin, rollWin, instWin, soundWin, settingsWin;
+    MixerView mixerView;
+    BrowserView browserView;
+    PanelWindow playlistWin, rackWin, rollWin, instWin, soundWin, settingsWin, mixerWin, browserWin;
     std::unique_ptr<juce::FileChooser> chooser;
     bool needsRefresh = false;
     int ticks = 0;

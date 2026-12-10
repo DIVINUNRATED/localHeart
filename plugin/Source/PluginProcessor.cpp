@@ -1,4 +1,6 @@
 #include "PluginProcessor.h"
+#include "BuiltinFx.h"
+#include "SampleStore.h"
 #include "PluginEditor.h"
 
 namespace
@@ -17,6 +19,7 @@ LocalHeartProcessor::LocalHeartProcessor()
 {
     trackId = defaultTrackName();
     session->ensureTrack (trackId);
+    mixer = std::make_unique<lh::MixerEngine> (*session, *library);
     scratch.prepare (4096);
     syncEngines();
     session->addInstance (this);
@@ -35,6 +38,7 @@ LocalHeartProcessor::~LocalHeartProcessor()
     }
     current = nullptr;
     engines.clear();
+    mixer.reset();
 }
 
 //==============================================================================
@@ -132,11 +136,13 @@ void LocalHeartProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
     currentBlockSize = samplesPerBlock;
     scratch.prepare (samplesPerBlock);
     for (auto& e : engines) e->prepare (sampleRate, samplesPerBlock, srChanged);
+    mixer->prepare (sampleRate, samplesPerBlock);
 }
 
 void LocalHeartProcessor::releaseResources()
 {
     for (auto& e : engines) e->releaseResources();
+    mixer->release();
 }
 
 juce::Optional<juce::AudioPlayHead::PositionInfo> LocalHeartProcessor::FollowHead::getPosition() const
@@ -267,14 +273,20 @@ void LocalHeartProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::
     }
 
     {
-        // Toutes les pistes de la room, additionnées
-        const juce::SpinLock::ScopedLockType sl (engineLock);    // le thread message ne le tient que le temps d'un échange
-        const lh::TrackEngine::Transport t { playing, ppq, bpm, head };
-        for (auto* e : audioEngines)
-            e->process (buffer, n, t, e == audioCurrent ? midi : noMidi, scratch);
+        // Toutes les pistes de la room, chacune dans son insert du mixer, puis le mixer jusqu'au Master
+        const juce::ScopedLock ml (mixer->lockAudio());
+        mixer->begin (n);
+        {
+            const juce::SpinLock::ScopedLockType sl (engineLock);    // le thread message ne le tient que le temps d'un échange
+            const lh::TrackEngine::Transport t { playing, ppq, bpm, head };
+            for (auto* e : audioEngines)
+                e->process (mixer->input (e->getInsert()), n, t, e == audioCurrent ? midi : noMidi, scratch);
+        }
+        mixer->finish (buffer, n, head);
     }
     if (session->isMainInstance (this))
         renderMetronome (buffer, n, playing && session->isMetronomeOn() ? ppq : -1.0, bpm);
+    renderPreview (buffer, n);
     midi.clear();
 }
 
@@ -839,6 +851,7 @@ void LocalHeartProcessor::timerCallback()
         session->setSharedBpm (bpmNow.load());
 
     for (auto& e : engines) e->tick();
+    mixer->tick();
 
     sendMidiLive();
     sendTransportLive();
@@ -866,6 +879,12 @@ void LocalHeartProcessor::getStateInformation (juce::MemoryBlock& dest)
     o->setProperty ("others", others);
     o->setProperty ("muted", muted);
     o->setProperty ("song", session->songToVar());              // patterns + playlist
+    if (session->isMainInstance (this))
+    {
+        auto mx = session->mixerToVar();
+        mixer->captureStates (mx);
+        o->setProperty ("mixer", mx);                           // mixer (inserts, envois, effets)
+    }
     auto json = juce::JSON::toString (juce::var (o), true);
     dest.replaceAll (json.toRawUTF8(), json.getNumBytesAsUTF8());
 }
@@ -893,6 +912,8 @@ void LocalHeartProcessor::setStateInformation (const void* data, int size)
     // Patterns et playlist : seulement si la session n'en a pas déjà (la room a la priorité)
     if (auto song = v.getProperty ("song", juce::var()); song.isObject() && session->isSongEmpty())
         session->loadSong (song);
+    if (auto mx = v.getProperty ("mixer", juce::var()); mx.isObject() && session->isMixerEmpty())
+        session->loadMixer (mx);
     tracksChanged();
 }
 
@@ -919,7 +940,36 @@ juce::var LocalHeartProcessor::projectToVar()
     o->setProperty ("tracks", tracks);
     o->setProperty ("muted", muted);
     o->setProperty ("song", session->songToVar());
+    auto mx = session->mixerToVar();
+    mixer->captureStates (mx);
+    o->setProperty ("mixer", mx);
     return juce::var (o);
+}
+
+juce::StringArray LocalHeartProcessor::samplesUsedIn (const juce::var& project)
+{
+    juce::StringArray ids;
+    auto scanSlot = [&] (const juce::var& plugin, const juce::String& state)
+    {
+        if (plugin.getProperty ("format", "").toString() != lh::builtin::formatName) return;
+        const auto id = lh::builtin::sampleOfState (state);
+        if (id.isNotEmpty()) ids.addIfNotAlreadyThere (id);
+    };
+    if (auto* arr = project.getProperty ("tracks", juce::var()).getArray())
+        for (auto& tv : *arr)
+        {
+            const auto t = lh::Track::fromVar (tv);
+            for (auto& s : t.slots) if (s.used) scanSlot (s.plugin, s.state);
+        }
+    if (auto* clips = project.getProperty ("song", juce::var()).getProperty ("clips", juce::var()).getDynamicObject())
+        for (auto& c : clips->getProperties())
+            if (const auto a = c.value.getProperty ("audio", "").toString(); a.isNotEmpty()) ids.addIfNotAlreadyThere (a);
+    return ids;
+}
+
+juce::File LocalHeartProcessor::samplesFolderFor (const juce::File& project)
+{
+    return project.getSiblingFile (project.getFileNameWithoutExtension() + " - samples");
 }
 
 bool LocalHeartProcessor::saveProject (const juce::File& f)
@@ -929,6 +979,17 @@ bool LocalHeartProcessor::saveProject (const juce::File& f)
     juce::TemporaryFile tmp (f);
     if (! tmp.getFile().replaceWithText (json, false, false, "\n")) return false;
     if (! tmp.overwriteTargetFileWithTemporary()) return false;
+    // Les samples du projet sont copiés à côté : le projet s'ouvre aussi sur un autre ordinateur
+    const auto ids = samplesUsedIn (juce::JSON::parse (json));
+    if (! ids.isEmpty())
+    {
+        const auto dir = samplesFolderFor (f);
+        dir.createDirectory();
+        auto& store = session->getSamples();
+        for (auto& id : ids)
+            if (store.hasFile (id) && ! dir.getChildFile (id).existsAsFile())
+                store.fileFor (id).copyFileTo (dir.getChildFile (id));
+    }
     projectFile = f;
     sendChangeMessage();
     return true;
@@ -941,8 +1002,20 @@ juce::String LocalHeartProcessor::loadProject (const juce::File& f)
     auto* arr = v.getProperty ("tracks", juce::var()).getArray();
     if (arr == nullptr) return juce::String::fromUTF8 ("Projet abîmé : pas de pistes.");
 
+    // Samples : ceux qu'on n'a pas sont pris dans le dossier à côté du projet
+    {
+        auto& store = session->getSamples();
+        const auto dir = samplesFolderFor (f);
+        for (auto& id : samplesUsedIn (v))
+            if (! store.hasFile (id) && dir.getChildFile (id).existsAsFile())
+            {
+                juce::String err;
+                store.addFile (dir.getChildFile (id), err);
+            }
+    }
     // Le projet remplace celui de la room (pour tout le monde)
     session->loadSong (v.getProperty ("song", juce::var()));
+    session->loadMixer (v.getProperty ("mixer", juce::var()));
     juce::StringArray keep;
     for (auto& tv : *arr) keep.add (tv.getProperty ("id", "").toString());
     juce::StringArray existing;
@@ -982,6 +1055,7 @@ void LocalHeartProcessor::newProject()
     for (auto& id : existing) session->deleteTrack (id);
     auto* empty = new juce::DynamicObject();
     session->loadSong (juce::var (empty));
+    session->loadMixer (juce::var (new juce::DynamicObject()));
     projectFile = juce::File();
     openTrack ("Piste 1");
     tracksChanged();

@@ -1,6 +1,7 @@
 #include "PluginEditor.h"
 #include "Icons.h"
 #include "MidiImport.h"
+#include "DragTypes.h"
 
 using namespace theme;
 using namespace icons;
@@ -8,13 +9,15 @@ using namespace icons;
 //==============================================================================
 LocalHeartEditor::LocalHeartEditor (LocalHeartProcessor& p)
     : AudioProcessorEditor (p), proc (p), topBar (p), collabBar (p), playlist (p), rack (p), rollPanel (p), instPanel (p), soundPage (p),
-      settings (p.getSession(), workspace),
+      settings (p.getSession(), workspace), mixerView (p), browserView (p),
       playlistWin ("playlist", "PLAYLIST", playlist),
       rackWin ("rack", "CHANNEL RACK", rack),
       rollWin ("piano", "PIANO ROLL", rollPanel),
       instWin ("instrument", juce::String::fromUTF8 ("INSTRUMENT ET EFFETS"), instPanel),
       soundWin ("sound", "SOUND DESIGN", soundPage),
-      settingsWin ("settings", juce::String::fromUTF8 ("PARAMÈTRES"), settings)
+      settingsWin ("settings", juce::String::fromUTF8 ("PARAMÈTRES"), settings),
+      mixerWin ("mixer", "MIXER", mixerView),
+      browserWin ("browser", "BROWSER", browserView)
 {
     applyUiTheme (*ui);
     laf.refreshColours();
@@ -22,10 +25,12 @@ LocalHeartEditor::LocalHeartEditor (LocalHeartProcessor& p)
     setWantsKeyboardFocus (true);
 
     // --- Barre du haut --------------------------------------------------------
-    topBar.windows = { { "playlist", u8 ("Playlist (F5)"), playlistIcon() },
+    topBar.windows = { { "browser", u8 ("Browser : plugins, samples, MIDI, projets (Alt+F8)"), browserIcon() },
+                       { "playlist", u8 ("Playlist (F5)"), playlistIcon() },
                        { "rack", u8 ("Channel rack (F6)"), rackIcon() },
                        { "piano", u8 ("Piano roll (F7)"), pianoIcon() },
                        { "instrument", u8 ("Instrument et effets de la piste (F8)"), plugIcon() },
+                       { "mixer", u8 ("Mixer : inserts, effets, envois (F9)"), mixerIcon() },
                        { "sound", u8 ("Sound Design : synthé modulaire"), wingIcon() } };
     topBar.isWindowOpen = [this] (const juce::String& id) { return workspace.isOpen (id); };
     topBar.toggleWindow = [this] (const juce::String& id) { if (workspace.isOpen (id)) workspace.show (id, false); else showWindow (id); };
@@ -52,6 +57,7 @@ LocalHeartEditor::LocalHeartEditor (LocalHeartProcessor& p)
     rack.colourForUser = [this] (const juce::String& id) { return colourForUser (id); };
     rack.onOpenPianoRoll = [this] (const juce::String&) { showWindow ("piano"); };
     rack.onOpenInstrument = [this] (const juce::String& track) { proc.openTrack (track); showWindow ("instrument"); };
+    rack.onOpenMixer = [this] (int insert) { mixerView.select (insert); showWindow ("mixer"); };
     rack.onAddChannel = [this] (juce::Component* target)
     {
         // Nouvelle piste : on choisit son instrument tout de suite (ou le piano / synthé intégré)
@@ -77,12 +83,20 @@ LocalHeartEditor::LocalHeartEditor (LocalHeartProcessor& p)
     settings.setToolbarEdit = [this] (bool on) { rollPanel.setToolbarEditMode (on); if (on) showWindow ("piano"); };
     settings.isToolbarEdit = [this] { return rollPanel.isToolbarEditMode(); };
 
-    workspace.addPanel (rackWin,     { 0.00f, 0.00f, 0.40f, 0.60f }, true);
-    workspace.addPanel (rollWin,     { 0.40f, 0.00f, 0.60f, 0.60f }, true);
-    workspace.addPanel (playlistWin, { 0.00f, 0.60f, 1.00f, 0.40f }, true);
+    browserView.onOpenProject = [this] (const juce::File& f) { openProjectFile (f); };
+    browserView.onImportMidi = [this] (const juce::File& f) { filesDropped ({ f.getFullPathName() }, -1, -1); };
+    browserView.onAddEffect = [this] (const juce::PluginDescription& d) { showWindow ("mixer"); mixerView.addEffectToSelected (d); };
+    browserView.onApplyPreset = [this] (const juce::File& f) { showWindow ("mixer"); mixerView.applyPresetFile (f); };
+    browserView.onShowWindow = [this] (const juce::String& id) { showWindow (id); };
+
+    workspace.addPanel (browserWin,  { 0.00f, 0.00f, 0.17f, 1.00f }, true);
+    workspace.addPanel (rackWin,     { 0.17f, 0.00f, 0.33f, 0.60f }, true);
+    workspace.addPanel (rollWin,     { 0.50f, 0.00f, 0.50f, 0.60f }, true);
+    workspace.addPanel (playlistWin, { 0.17f, 0.60f, 0.83f, 0.40f }, true);
     workspace.addPanel (instWin,     { 0.62f, 0.04f, 0.36f, 0.86f }, false);
     workspace.addPanel (soundWin,    { 0.03f, 0.03f, 0.94f, 0.94f }, false);
     workspace.addPanel (settingsWin, { 0.24f, 0.05f, 0.52f, 0.90f }, false);
+    workspace.addPanel (mixerWin,    { 0.17f, 0.30f, 0.83f, 0.70f }, false);
     workspace.onPanelsChanged = [this] { topBar.refresh(); };
     workspace.paintBackground = [this] (juce::Graphics& g)
     {
@@ -251,7 +265,9 @@ bool LocalHeartEditor::keyPressed (const juce::KeyPress& k)
     if (code == juce::KeyPress::F5Key) { topBar.toggleWindow ("playlist"); return true; }
     if (code == juce::KeyPress::F6Key) { topBar.toggleWindow ("rack"); return true; }
     if (code == juce::KeyPress::F7Key) { topBar.toggleWindow ("piano"); return true; }
+    if (code == juce::KeyPress::F8Key && m.isAltDown()) { topBar.toggleWindow ("browser"); return true; }
     if (code == juce::KeyPress::F8Key) { topBar.toggleWindow ("instrument"); return true; }
+    if (code == juce::KeyPress::F9Key) { topBar.toggleWindow ("mixer"); return true; }
     if (m.isAltDown() && (code == 'N' || code == 'n'))
     {
         rollPanel.roll.snapOn = ! rollPanel.roll.snapOn;
@@ -444,8 +460,23 @@ void LocalHeartEditor::showProjectInfo()
 bool LocalHeartEditor::isInterestedInFileDrag (const juce::StringArray& files)
 {
     for (auto& f : files)
-        if (f.endsWithIgnoreCase (".lh4") || f.endsWithIgnoreCase (".mid") || f.endsWithIgnoreCase (".midi")) return true;
+        if (f.endsWithIgnoreCase (".lh4") || f.endsWithIgnoreCase (".mid") || f.endsWithIgnoreCase (".midi")
+            || juce::isPositiveAndBelow (lh::BrowserIndex::kindOf (juce::File (f)), 2)) return true;
     return false;
+}
+
+bool LocalHeartEditor::isInterestedInDragSource (const SourceDetails& d)
+{
+    const auto s = d.description.toString();
+    return s.startsWith ("lhfile:") || s.startsWith ("lhplug:");
+}
+
+void LocalHeartEditor::itemDropped (const SourceDetails& d)
+{
+    // Lâché ailleurs : on fait comme un double-clic dans le Browser (import selon le type de fichier)
+    juce::PluginDescription desc;
+    if (const auto f = lh::dnd::fileOf (d.description); f.existsAsFile()) browserView.activateFile (f);
+    else if (lh::dnd::pluginOf (d.description, proc.getLibrary(), desc)) browserView.activatePlugin (desc);
 }
 
 void LocalHeartEditor::filesDropped (const juce::StringArray& files, int, int)
@@ -455,8 +486,12 @@ void LocalHeartEditor::filesDropped (const juce::StringArray& files, int, int)
 
     // MIDI lâché ailleurs que sur le piano roll / la playlist : un nouveau pattern avec ses notes
     auto& s = proc.getSession();
+    bool midi = false;
     for (auto& f : files)
     {
+        if (juce::isPositiveAndBelow (lh::BrowserIndex::kindOf (juce::File (f)), 2)) { browserView.activateFile (juce::File (f)); continue; }
+        if (lh::BrowserIndex::kindOf (juce::File (f)) != lh::BrowserIndex::midi) continue;
+        midi = true;
         lh::MidiItem item;
         juce::String err;
         if (! lh::importMidiFile (juce::File (f), item, err))
@@ -469,6 +504,7 @@ void LocalHeartEditor::filesDropped (const juce::StringArray& files, int, int)
         s.setCurrentPattern (pat);
         proc.insertNotes (item.notes, 0.0, item.beats);
     }
+    if (! midi) return;
     showWindow ("piano");
     rollPanel.roll.fit();
     rollPanel.centreOnNotes();

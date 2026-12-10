@@ -149,6 +149,26 @@ namespace icons
         p.startNewSubPath (12, 17); p.lineTo (12, 21);
         return p;
     }
+    inline juce::Path mixerIcon()
+    {
+        juce::Path p;
+        for (int i = 0; i < 3; ++i)
+        {
+            const float x = 6.0f + i * 6.0f;
+            p.startNewSubPath (x, 3.0f); p.lineTo (x, 21.0f);
+            const float y = i == 0 ? 14.0f : i == 1 ? 7.0f : 11.0f;
+            p.addRectangle (x - 2.5f, y, 5.0f, 4.0f);
+        }
+        return p;
+    }
+    inline juce::Path browserIcon()
+    {
+        juce::Path p;
+        p.startNewSubPath (3, 6); p.lineTo (9, 6); p.lineTo (11, 8); p.lineTo (21, 8); p.lineTo (21, 19); p.lineTo (3, 19); p.closeSubPath();
+        p.startNewSubPath (7, 12); p.lineTo (17, 12);
+        p.startNewSubPath (7, 15.5f); p.lineTo (14, 15.5f);
+        return p;
+    }
     inline juce::Path wingIcon()
     {
         juce::Path p;

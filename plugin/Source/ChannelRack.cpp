@@ -1,4 +1,6 @@
 #include "ChannelRack.h"
+#include "DragTypes.h"
+#include "BrowserIndex.h"
 #include "Icons.h"
 #include "MidiImport.h"
 
@@ -60,6 +62,56 @@ juce::Rectangle<int> ChannelRackView::addBounds() const
 {
     const int y = headerH + channels().size() * rowH - scroll + 6;
     return { ledX + 18 + knobW * 2 + 8, y, nameW, 26 };
+}
+
+juce::Rectangle<int> ChannelRackView::insertBox (int row) const
+{
+    const auto r = rowBounds (row);
+    return { ledX + 18 + knobW * 2 + 8 + nameW - insertW, r.getY() + 4, insertW, rowH - 8 };
+}
+
+void ChannelRackView::insertMenu (const juce::String& track)
+{
+    auto& s = proc.getSession();
+    auto* t = s.getTrack (track);
+    if (t == nullptr) return;
+    juce::PopupMenu m;
+    m.addSectionHeader (u8 ("Insert du mixer pour « ") + track + u8 (" »"));
+    for (int i : s.insertOrder())
+        m.addItem (1 + i, (i == 0 ? juce::String ("M") : juce::String (i)) + "  " + s.findInsert (i)->name, true, t->insert == i);
+    m.addSeparator();
+    m.addItem (1000, u8 ("Nouvel insert pour cette piste"));
+    m.addItem (1001, u8 ("Voir dans le mixer (F9)"));
+    juce::Component::SafePointer<ChannelRackView> safe (this);
+    m.showMenuAsync (juce::PopupMenu::Options().withMousePosition(), [safe, track] (int r)
+    {
+        if (safe == nullptr || r == 0) return;
+        auto& p = safe->proc;
+        if (r == 1000)
+        {
+            p.beginEdit();
+            const int n = p.mixAddInsert();
+            if (n > 0)
+            {
+                if (auto* in = p.getSession().findInsert (n))
+                {
+                    auto named = *in;
+                    named.name = track.substring (0, 40);
+                    if (auto* tr = p.getSession().getTrack (track); tr != nullptr && tr->colour != 0) named.colour = (juce::uint32) tr->colour;
+                    p.mixSetInsert (n, named);
+                }
+                p.setInsertOf (track, n);
+            }
+            p.endEdit();
+            if (safe->onOpenMixer && n > 0) safe->onOpenMixer (n);
+        }
+        else if (r == 1001)
+        {
+            if (safe->onOpenMixer)
+                if (auto* tr = p.getSession().getTrack (track)) safe->onOpenMixer (tr->insert);
+        }
+        else p.setInsertOf (track, r - 1);
+    });
 }
 
 juce::Colour ChannelRackView::channelColour (const lh::Track& t, int i) const
@@ -124,6 +176,7 @@ ChannelRackView::Zone ChannelRackView::zoneAt (juce::Point<int> p, int& row, int
     if (x < ledX + 16) return Zone::led;
     if (x < ledX + 18 + knobW) return Zone::pan;
     if (x < ledX + 18 + knobW * 2 + 4) return Zone::vol;
+    if (insertBox (r).contains (p)) return Zone::insert;
     if (x < stepsX - 4) return Zone::name;
     auto* t = proc.getSession().getTrack (names[r]);
     if (t == nullptr) return Zone::none;
@@ -192,7 +245,18 @@ void ChannelRackView::paint (juce::Graphics& g)
         paintKnob (g, { ledX + 18, r.getY(), knobW, rowH }, (t->chPan + 1.0f) * 0.5f, true, text);
         paintKnob (g, { ledX + 18 + knobW, r.getY(), knobW, rowH }, t->chVol / 1.5f, false, text);
         // Nom
-        juce::Rectangle<int> nb (ledX + 18 + knobW * 2 + 8, r.getY() + 4, nameW, rowH - 8);
+        juce::Rectangle<int> nb (ledX + 18 + knobW * 2 + 8, r.getY() + 4, nameW - insertW - 3, rowH - 8);
+        {
+            // Insert du mixer qui reçoit la piste
+            const auto ib = insertBox (i);
+            const int ins = s.findInsert (t->insert) != nullptr ? t->insert : 0;
+            g.setColour (rollBgAlt);
+            g.fillRect (ib);
+            g.setColour (ins == 0 ? faint : text);
+            g.drawRect (ib, 1);
+            g.setFont (caps (12.0f));
+            g.drawText (ins == 0 ? juce::String ("M") : juce::String (ins), ib, juce::Justification::centred);
+        }
         g.setColour (open ? col : col.withAlpha (0.35f));
         g.fillRect (nb);
         const auto nameCol = open ? (col.getPerceivedBrightness() > 0.5f ? juce::Colours::black : juce::Colours::white) : text;
@@ -248,6 +312,10 @@ void ChannelRackView::paint (juce::Graphics& g)
         }
     }
 
+    // Glisser depuis le Browser : la ligne visée (ou le bouton + pour une nouvelle piste)
+    if (dropRow >= 0) { g.setColour (warn); g.drawRect (rowBounds (dropRow), 2); }
+    else if (dropRow == -1) { g.setColour (warn); g.drawRect (addBounds().expanded (2), 2); }
+
     // Bouton + (ajouter un instrument)
     auto add = addBounds();
     const bool hot = add.contains (hover);
@@ -292,6 +360,7 @@ void ChannelRackView::mouseDown (const juce::MouseEvent& e)
     auto* t = s.getTrack (dragTrack);
     if (t == nullptr) return;
 
+    if (dragZone == Zone::insert) { insertMenu (dragTrack); dragZone = Zone::none; return; }
     switch (dragZone)
     {
         case Zone::led:
@@ -435,4 +504,83 @@ void ChannelRackView::channelMenu (const juce::String& track)
                                                 }));
         repaint();
     });
+}
+
+//==============================================================================
+namespace
+{
+    bool isSound (const juce::File& f)
+    {
+        const int k = lh::BrowserIndex::kindOf (f);
+        return k == lh::BrowserIndex::samples || k == lh::BrowserIndex::audio;
+    }
+}
+
+bool ChannelRackView::isInterestedInDragSource (const SourceDetails& d)
+{
+    if (isSound (lh::dnd::fileOf (d.description))) return true;
+    juce::PluginDescription desc;
+    return lh::dnd::pluginOf (d.description, proc.getLibrary(), desc) && desc.isInstrument;
+}
+
+void ChannelRackView::itemDragMove (const SourceDetails& d)
+{
+    int row = -1, step = -1;
+    zoneAt (d.localPosition, row, step);
+    if (row != dropRow) { dropRow = row; repaint(); }
+}
+
+void ChannelRackView::itemDragExit (const SourceDetails&)   { dropRow = -2; repaint(); }
+
+void ChannelRackView::itemDropped (const SourceDetails& d)
+{
+    dropRow = -2;
+    juce::PluginDescription desc;
+    if (const auto f = lh::dnd::fileOf (d.description); isSound (f)) dropAt (f, nullptr, d.localPosition);
+    else if (lh::dnd::pluginOf (d.description, proc.getLibrary(), desc)) dropAt ({}, &desc, d.localPosition);
+    repaint();
+}
+
+bool ChannelRackView::isInterestedInFileDrag (const juce::StringArray& files)
+{
+    for (auto& f : files) if (isSound (juce::File (f))) return true;
+    return false;
+}
+
+void ChannelRackView::fileDragMove (const juce::StringArray&, int x, int y)
+{
+    int row = -1, step = -1;
+    zoneAt ({ x, y }, row, step);
+    if (row != dropRow) { dropRow = row; repaint(); }
+}
+
+void ChannelRackView::fileDragExit (const juce::StringArray&) { dropRow = -2; repaint(); }
+
+void ChannelRackView::filesDropped (const juce::StringArray& files, int x, int y)
+{
+    dropRow = -2;
+    proc.beginEdit();
+    int n = 0;
+    for (auto& f : files)
+        if (isSound (juce::File (f)))
+            dropAt (juce::File (f), nullptr, n++ == 0 ? juce::Point<int> (x, y) : juce::Point<int> (-1, -1));   // les suivants : nouvelles pistes
+    proc.endEdit();
+    repaint();
+}
+
+juce::String ChannelRackView::dropAt (const juce::File& file, const juce::PluginDescription* plugin, juce::Point<int> p)
+{
+    int row = -1, step = -1;
+    zoneAt (p, row, step);
+    juce::String err, track;
+    if (plugin != nullptr) track = proc.addInstrumentTrack (*plugin);
+    else
+    {
+        const auto names = channels();
+        if (row >= 0 && row < names.size() && proc.setTrackSample (names[row], file, err)) track = names[row];
+        else if (err.isEmpty()) track = proc.addSampleTrack (file, err);
+    }
+    if (err.isNotEmpty()) juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "localHeart", err);
+    repaint();
+    return track;
 }

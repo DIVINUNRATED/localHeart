@@ -76,7 +76,16 @@ target_sources(localHeart PRIVATE
     Source/Bars.cpp
     Source/RollPanel.cpp
     Source/InstrumentPanel.cpp
-    Source/SettingsPanel.cpp)
+    Source/SettingsPanel.cpp
+    Source/SessionMix.cpp
+    Source/SampleStore.cpp
+    Source/BuiltinFx.cpp
+    Source/MixerEngine.cpp
+    Source/ProcessorMix.cpp
+    Source/MixerView.cpp
+    Source/ProcessorImport.cpp
+    Source/BrowserIndex.cpp
+    Source/BrowserView.cpp)
 
 if(APPLE)
     target_sources(localHeart PRIVATE Source/WebSocketClient_mac.mm)
@@ -97,6 +106,7 @@ endif()
 target_compile_definitions(localHeart PUBLIC
     JUCE_WEB_BROWSER=0
     JUCE_USE_CURL=0
+    JUCE_USE_MP3AUDIOFORMAT=1
     JUCE_VST3_CAN_REPLACE_VST2=0
     JUCE_PLUGINHOST_VST3=1
     JUCE_PLUGINHOST_AU=1
@@ -107,6 +117,7 @@ target_link_libraries(localHeart
         lh_assets
         juce::juce_audio_utils
         juce::juce_audio_processors
+        juce::juce_dsp
         juce::juce_cryptography
         juce::juce_gui_extra
     PUBLIC

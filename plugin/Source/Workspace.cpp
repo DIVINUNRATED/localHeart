@@ -237,6 +237,8 @@ juce::var Workspace::layoutToVar() const
 void Workspace::applyLayout (const juce::var& v)
 {
     std::vector<std::pair<int, PanelWindow*>> order;
+    // Disposition enregistrée avant l'arrivée du Browser : on lui fait de la place à gauche
+    const bool makeRoom = v.isObject() && v.getDynamicObject() != nullptr && ! v.getDynamicObject()->hasProperty ("browser") && find ("browser") != nullptr;
     for (auto& p : panels)
     {
         auto* a = v.getProperty (p.w->id, juce::var()).getArray();
@@ -246,6 +248,7 @@ void Workspace::applyLayout (const juce::var& v)
         if (a != nullptr && a->size() >= 5)
         {
             f = { (float) (double) (*a)[0], (float) (double) (*a)[1], (float) (double) (*a)[2], (float) (double) (*a)[3] };
+            if (makeRoom) f = { 0.17f + f.getX() * 0.83f, f.getY(), f.getWidth() * 0.83f, f.getHeight() };
             open = (int) (*a)[4] != 0;
             z = a->size() > 5 ? (int) (*a)[5] : 0;
             max = a->size() > 6 && (int) (*a)[6] != 0;

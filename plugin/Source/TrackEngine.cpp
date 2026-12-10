@@ -1,4 +1,5 @@
 #include "TrackEngine.h"
+#include "PluginWindow.h"
 #include <iostream>
 
 namespace lh
@@ -20,35 +21,6 @@ namespace
         static const bool on = juce::SystemStats::getEnvironmentVariable ("LOCALHEART_DEBUG", {}) == "1";
         if (on) std::cerr << "[localHeart] " << s << std::endl;
     }
-
-    class HostedPluginWindow final : public juce::DocumentWindow
-    {
-    public:
-        HostedPluginWindow (juce::AudioPluginInstance& inst, const juce::String& title, std::function<void()> onClose)
-            : DocumentWindow (title, juce::Colour (0xff1b1d22), DocumentWindow::closeButton), closeFn (std::move (onClose))
-        {
-            setUsingNativeTitleBar (true);
-            if (auto* ed = inst.createEditorIfNeeded())
-                setContentOwned (ed, true);
-            else
-                setContentOwned (new juce::GenericAudioProcessorEditor (inst), true);
-            setResizable (false, false);
-            centreWithSize (getWidth(), getHeight());
-            setVisible (true);
-            setAlwaysOnTop (true);
-            toFront (true);
-        }
-
-        void closeButtonPressed() override
-        {
-            // Appelé de façon asynchrone : la fenêtre est détruite par son propriétaire.
-            auto fn = closeFn;
-            juce::MessageManager::callAsync ([fn] { if (fn) fn(); });
-        }
-
-    private:
-        std::function<void()> closeFn;
-    };
 
     // Ajoute une note au séquenceur : transposition de la piste et répétitions (« note repeat »)
     void addSeqNote (NoteSnapshot& snap, const Note& n, double start, double len, float transpose)
@@ -379,6 +351,7 @@ void TrackEngine::rebuildNotes()
     auto& t = track();
     chVol = t.chVol;
     chPan = t.chPan;
+    insertIdx = t.insert;
     double rs = 0.0, rl = 4.0;
     const bool region = host.engineRegion (rs, rl);
     regionStart = rs;
@@ -404,7 +377,9 @@ void TrackEngine::clearSlot (int i)
     if (old != nullptr && s.watcher != nullptr)
         for (auto* p : old->getParameters())
             p->removeListener (s.watcher.get());
+    if (old != nullptr && s.stateWatch != nullptr) old->removeListener (s.stateWatch.get());
     s.watcher.reset();
+    s.stateWatch.reset();
     s.missing = false;
     old.reset();
 }
@@ -419,6 +394,8 @@ void TrackEngine::installInstance (int i, std::unique_ptr<juce::AudioPluginInsta
     s.watcher = std::make_unique<ParamWatcher> (*this, i);
     for (auto* p : inst->getParameters())
         p->addListener (s.watcher.get());
+    s.stateWatch = std::make_unique<StateWatcher>();
+    inst->addListener (s.stateWatch.get());
 
     const juce::ScopedLock sl (chainLock);
     s.instance = std::move (inst);
@@ -460,6 +437,7 @@ void TrackEngine::rebuildSlot (int i)
             params[p]->setValue (v);
 
     installInstance (i, std::move (inst), slot.isInstrument());
+    live[(size_t) i].quietUntil = juce::Time::getMillisecondCounter() + 2000;   // état venu de la room : pas d'écho
 }
 
 void TrackEngine::applyPatchToEngine()
@@ -663,6 +641,7 @@ void TrackEngine::trackChanged (const Change& c)
                         applyingRemote = true;
                         inst->setStateInformation (mb.getData(), (int) mb.getSize());
                         applyingRemote = false;
+                        live[(size_t) c.idx].quietUntil = juce::Time::getMillisecondCounter() + 2000;
                     }
                 }
             break;
@@ -918,6 +897,19 @@ void TrackEngine::tick()
     }
 
     flushParams();                        // boutons touchés dans les fenêtres des plugins -> les autres
+    // Preset chargé, sample changé… dans un plugin : son état complet part tout de suite (au plus 2 fois / s)
+    const auto nowMs = juce::Time::getMillisecondCounter();
+    for (int i = 0; i < kNumSlots; ++i)
+    {
+        auto& s = live[(size_t) i];
+        if (s.stateWatch != nullptr && s.stateWatch->dirty.load() && nowMs - s.lastPush > 500)
+        {
+            s.stateWatch->dirty = false;
+            if (nowMs < s.quietUntil) continue;
+            s.lastPush = nowMs;
+            if (! applyingRemote) pushFullState (i);
+        }
+    }
     sendStream();
 
     // Tempo ou fréquence changés alors qu'on dépend du son d'un autre : nouvelle demande

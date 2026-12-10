@@ -95,6 +95,8 @@ public:
     void streamData (const juce::var& header, const char* data, size_t bytes);
 
     std::atomic<bool> useRemote { false };
+    /** Insert du mixer qui reçoit cette piste (0 = Master) */
+    int getInsert() const                         { return insertIdx.load(); }
     bool hasRemoteAudio() const                   { return remoteLoop.load() != nullptr; }
     juce::String rendererName, renderStatus;
     double loopBeatsNow() const                   { auto* s = audioNotes.load(); return s != nullptr ? s->loopBeats : 16.0; }
@@ -115,6 +117,8 @@ private:
     {
         std::unique_ptr<juce::AudioPluginInstance> instance;
         std::unique_ptr<ParamWatcher> watcher;
+        std::unique_ptr<struct StateWatcher> stateWatch;
+        juce::uint32 lastPush = 0, quietUntil = 0;   // état reçu d'un autre : on ne le renvoie pas
         std::unique_ptr<juce::DocumentWindow> window;
         bool missing = false;
         bool instrument = false;
@@ -201,6 +205,7 @@ private:
     BuiltinSynth builtin;
     std::atomic<bool> anyInstrument { false }, audible { true };
     std::atomic<float> chVol { 1.0f }, chPan { 0.0f };
+    std::atomic<int> insertIdx { 0 };
     float mixL = 1.0f, mixR = 1.0f;
     juce::SmoothedValue<float> gate { 1.0f };     // solo / mute sans clic
     int liveHold = 0, tail = 0;

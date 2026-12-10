@@ -14,7 +14,11 @@ public:
         o.filenameSuffix = "interface";
         o.folderName = "localHeart";
         o.osxLibrarySubFolder = "Application Support";
-        props = std::make_unique<juce::PropertiesFile> (o);
+        // Les tests ont leur propre fichier : ils ne touchent pas aux réglages de l'utilisateur
+        if (const auto f = juce::SystemStats::getEnvironmentVariable ("LOCALHEART_UI_SETTINGS", {}); f.isNotEmpty())
+            props = std::make_unique<juce::PropertiesFile> (juce::File (f), o);
+        else
+            props = std::make_unique<juce::PropertiesFile> (o);
     }
 
     int accent() const               { return props->getIntValue ("accent", 0); }

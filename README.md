@@ -19,7 +19,7 @@ Bosser à plusieurs sur les mêmes pistes, chacun dans son FL Studio, en direct.
 
 ## Ce que ça fait
 
-- **Un mini-studio façon FL, partagé** : barre du haut (Fichier, transport, BPM, métronome, pattern, compteur, mode PAT / SONG), **Channel rack** avec séquenceur pas à pas, **Piano roll**, **Playlist**, fenêtre **Instrument**, **Sound design** et **Paramètres**. Chaque fenêtre se déplace, se redimensionne et se ferme ; la disposition est gardée.
+- **Un mini-studio façon FL, partagé** : barre du haut (Fichier, transport, BPM, métronome, pattern, compteur, mode PAT / SONG), **Browser**, **Channel rack** avec séquenceur pas à pas, **Piano roll**, **Playlist**, **Mixer**, fenêtre **Instrument**, **Sound design** et **Paramètres**. Chaque fenêtre se déplace, se redimensionne et se ferme ; la disposition est gardée.
 - **Patterns** : autant que tu veux (`+`, menu du nom, molette sur le nom). Ils n'ont **pas de limite de longueur** : un pattern dure jusqu'à sa dernière note, arrondi à la mesure.
 - **Playlist** : glisse un pattern de la liste vers une piste pour poser un clip. Les clips montrent les notes du pattern. Mode **SONG** = la playlist joue ; mode **PAT** = le pattern en cours tourne en boucle.
 - **Tout est partagé** : notes, patterns, playlist, couleurs des pistes, rack, BPM. On voit **la souris de l'autre**, avec son nom.
@@ -27,6 +27,10 @@ Bosser à plusieurs sur les mêmes pistes, chacun dans son FL Studio, en direct.
 - **Lecture sans FL** : si FL est à l'arrêt, Play / Espace fait jouer localHeart tout seul (au BPM de la room).
 - **Annuler / rétablir** (Ctrl/Cmd + Z, Ctrl/Cmd + Y) pour les notes, les clips et les patterns.
 - **Projets `.lh4`** : Fichier → Enregistrer / Ouvrir / Récents. Le fichier garde les pistes, les notes, les patterns, la playlist et l'état des plugins. Il manque un plugin à l'ouverture ? localHeart te le dit et le son arrive de chez l'autre s'il l'a. Glisse un `.lh4` sur localHeart pour l'ouvrir, un `.mid` pour en faire un nouveau pattern.
+- **Mixer** (F9) : Master + jusqu'à 99 inserts (bouton **+**), chacun avec nom, couleur, fader, pan, mute, solo, VU-mètre (crêtes, voyant de saturation) et **16 emplacements d'effets** (10 affichés, « + 6 emplacements »). Chaque effet : actif / contourné, wet / dry, ordre changé en le glissant, fenêtre, presets (.lhfx), programmes du plugin, remplacer, retirer. **Routage** : choisis un insert, puis clique la flèche sous un autre pour l'y envoyer (niveau en glissant, clic droit = entrée **sidechain**). Les boucles sont refusées. Dans le channel rack, la case à droite du nom choisit l'insert de la piste (plusieurs pistes peuvent aller au même insert). Tout est partagé et annulable.
+- **Effets localHeart** (tout le monde les a) : Égaliseur, Compresseur (avec sidechain), Limiteur, Reverb, Delay (calé sur le tempo), Filtre, Chorus, Saturation, Gain et stéréo, et l'instrument **LH Sampler**.
+- **Browser** (Alt + F8, à gauche) : Projet en cours, Favoris, Plugins, Instruments, Effets, Samples, Drumkits, Audio, MIDI, Presets, Projets, + recherche. Par défaut il parcourt `Documents/localHeart`, les Packs de FL Studio, Musique et Téléchargements ; **+** ajoute un dossier. Clic sur un son = l'écouter. **Glisser** : instrument ou son → Channel rack (nouvelle piste ; un son lâché sur une piste sampler remplace son sample), effet ou preset → emplacement du Mixer, morceau (MP3, WAV long) → Playlist (clip audio avec sa forme d'onde), pattern → Playlist, MIDI → Piano roll, `.lh4` → localHeart. Le double-clic fait le même choix tout seul. Les fichiers du Finder / de l'Explorateur se lâchent aussi directement.
+- **Samples partagés** : un son ajouté par quelqu'un est envoyé au serveur, puis aux autres (même ceux qui arrivent plus tard). Un projet `.lh4` enregistre ses samples dans un dossier « nom - samples » à côté.
 - **Paramètres** (roue dentée) : thèmes, **toutes les couleurs** une par une, image de fond, grain, dispositions de fenêtres enregistrées, disposition au démarrage, serveur, mises à jour.
 
 ```
@@ -49,7 +53,8 @@ Bosser à plusieurs sur les mêmes pistes, chacun dans son FL Studio, en direct.
 | Lecture / stop | Espace |
 | Annuler / rétablir | Ctrl/Cmd + Z, Ctrl/Cmd + Y (ou Ctrl/Cmd + Maj + Z) |
 | Nouveau / ouvrir / enregistrer / enregistrer sous | Ctrl/Cmd + N / O / S / Maj + S |
-| Playlist / Channel rack / Piano roll / Instrument | F5 / F6 / F7 / F8 |
+| Playlist / Channel rack / Piano roll / Instrument / Mixer | F5 / F6 / F7 / F8 / F9 |
+| Browser | Alt/Option + F8 |
 | Grille (snap) on / off | Alt/Option + N |
 
 **Piano roll**
@@ -71,6 +76,8 @@ Bosser à plusieurs sur les mêmes pistes, chacun dans son FL Studio, en direct.
 **Playlist** : P crayon, B pinceau, C couper, D effacer, E sélection · clic droit = effacer un clip, Maj + clic droit = menu du clip · Ctrl + glisser = sélection, Maj + glisser = copie · Ctrl/Cmd + A / C / X / V / B, Suppr · Page haut / bas = zoom · double-clic sur un clip = ouvrir son pattern.
 
 **Channel rack** : clic sur un pas = l'allumer / l'éteindre (glisser pour en peindre plusieurs) · voyant = muet, clic droit sur le voyant = solo · clic droit sur le nom = piano roll, instrument, renommer, couleur, supprimer · glisser le nom vers FL = le pattern en MIDI.
+
+**Mixer** : clic sur le nom = choisir l'insert (ses effets s'affichent à droite), double-clic = renommer, glisser = déplacer, clic droit = couleur, routage, supprimer · fader et pan : glisser (Maj = précis), double-clic = 0 dB / centre · flèche sous une tranche = envoyer l'insert choisi vers elle · emplacement d'effet : clic = choisir ou ouvrir l'effet, glisser = changer l'ordre, clic droit = presets, remplacer, retirer.
 
 > « Sélectionner avec le clic droit » n'est pas repris : dans localHeart, le clic droit **efface** (comme dans FL). La sélection se fait avec Ctrl + glisser ou l'outil Sélection.
 
@@ -155,7 +162,9 @@ Voir [Installer sur Windows](#installer-sur-windows), puis il entre le code de l
 | Synchronisé en direct | Pas (encore) synchronisé |
 |---|---|
 | Notes du piano roll **localHeart** | Notes du piano roll de FL : elles jouent l'instrument du rack, mais chez toi uniquement |
-| Instruments + effets du rack, leurs boutons, leurs presets (envoyés à la fermeture de la fenêtre du plugin) | Mixer FL, automations FL |
+| Instruments + effets du rack, leurs boutons, leurs presets (envoyés tout de suite) | Mixer FL, automations FL |
+| Mixer localHeart : inserts, faders, pan, mute, envois, sidechain, effets et leurs réglages (le solo reste à toi) | Entrées / sorties audio séparées (multi-sorties vers le mixer de FL) |
+| Samples (sampler, clips audio), envoyés par le serveur | Un effet du mixer que tu n'as pas : il est contourné chez toi (les effets localHeart, eux, sont partout) |
 | Patterns (sans limite de longueur), playlist, couleurs des pistes | Plugins natifs FL (Sytrus, FLEX, Fruity…) : ce ne sont pas des fichiers VST, le rack ne peut pas les charger |
 | Présence : qui est là, ce qu'il fait, sa souris dans le piano roll | Jouer en live au clavier sur un plugin que tu n'as pas |
 
@@ -181,7 +190,11 @@ localHeart/
 │   ├── Source/PluginEditor.*    fenêtre principale, menu Fichier, raccourcis
 │   ├── Source/Bars.*            barre du haut (transport, patterns) et barre de la room
 │   ├── Source/ChannelRack.*     channel rack et séquenceur pas à pas
-│   ├── Source/Playlist.*        playlist (clips de patterns)
+│   ├── Source/Playlist.*        playlist (clips de patterns, clips audio)
+│   ├── Source/MixModel.h, SessionMix.cpp, MixerEngine.*, MixerView.*  mixer partagé (modèle, son, fenêtre)
+│   ├── Source/BuiltinFx.*       effets et sampler localHeart
+│   ├── Source/SampleStore.*     samples partagés (cache, envoi, décodage)
+│   ├── Source/BrowserIndex.*, BrowserView.*  Browser (fichiers rangés, glisser-déposer)
 │   ├── Source/PianoRoll.*       piano roll partagé, piste Control
 │   ├── Source/NoteTools.h       quantifier, arpégiateur, strum, aléatoire, gammes
 │   ├── Source/SettingsPanel.*   paramètres (couleurs, fenêtres, serveur)

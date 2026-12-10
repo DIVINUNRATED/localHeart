@@ -13,6 +13,9 @@ const { WebSocketServer } = require('ws');
 const PORT = parseInt(process.argv[2] || process.env.PORT || '8787', 10);
 const DATA_DIR = process.env.LH_DATA || path.join(__dirname, 'data');
 const SLOT_COUNT = 64; // rack : instruments (en parallèle) + effets (en série)
+const MAX_INSERTS = 100, FX_SLOTS = 16; // mixer : Master (0) + inserts, effets par insert
+const SAMPLE_DIR = path.join(DATA_DIR, 'samples');      // samples partagés (par empreinte du fichier)
+const MAX_SAMPLE = 64 * 1024 * 1024;
 
 fs.mkdirSync(DATA_DIR, { recursive: true });
 
@@ -44,7 +47,7 @@ function newCode() {
 function emptySong() { return { patterns: {}, clips: {}, lanes: {} }; }
 
 function createRoom(code) {
-  const r = { code, users: new Map(), tracks: {}, deleted: [], bpm: 0, midi: [], song: emptySong(), avail: {}, needs: {}, saveTimer: null, closeTimer: null };
+  const r = { code, users: new Map(), tracks: {}, deleted: [], bpm: 0, midi: [], song: emptySong(), mixer: {}, avail: {}, needs: {}, sampleWait: {}, saveTimer: null, closeTimer: null };
   rooms.set(code, r);
   log(`[${code}] room créée`);
   return r;
@@ -66,6 +69,7 @@ function restoreRooms() {
       r.bpm = d.bpm || 0;
       r.midi = d.midi || [];
       r.song = Object.assign(emptySong(), d.song || {});
+      r.mixer = d.mixer || {};
       closeRoomLater(r);
     } catch (e) { log(`room ${f} illisible : ${e.message}`); }
   }
@@ -87,7 +91,7 @@ function scheduleSave(room) {
   room.saveTimer = setTimeout(() => {
     room.saveTimer = null;
     fs.writeFile(path.join(DATA_DIR, safeName(room.code) + '.json'),
-      JSON.stringify({ tracks: room.tracks, deleted: room.deleted, bpm: room.bpm, midi: room.midi, song: room.song }),
+      JSON.stringify({ tracks: room.tracks, deleted: room.deleted, bpm: room.bpm, midi: room.midi, song: room.song, mixer: room.mixer }),
       err => { if (err) log(`[${room.code}] sauvegarde impossible : ${err.message}`); });
   }, 2000);
 }
@@ -164,6 +168,53 @@ function applyOp(room, op, fromId) {
     scheduleSave(room);
     return '';
   }
+  // Mixer (partagé, pas lié à une piste)
+  if (op && typeof op.type === 'string' && (op.type.startsWith('mix_') || op.type.startsWith('mfx_'))) {
+    const i = op.idx | 0;
+    if (i < 0 || i >= MAX_INSERTS) return null;
+    const mx = room.mixer;
+    if (op.type === 'mix_del') {
+      if (i === 0) return null;
+      delete mx[i];
+      scheduleSave(room);
+      return '';
+    }
+    const ins = mx[i] || (mx[i] = { fx: {} });
+    if (op.type === 'mix_set') {
+      if (!op.ins || typeof op.ins !== 'object') return null;
+      const fx = ins.fx || {};
+      mx[i] = Object.assign({}, op.ins, { fx });
+      scheduleSave(room);
+      return '';
+    }
+    const s = op.slot | 0;
+    if (s < 0 || s >= FX_SLOTS) return null;
+    ins.fx = ins.fx || {};
+    switch (op.type) {
+      case 'mfx_set':
+        if (op.fx && op.fx.plugin) ins.fx[s] = Object.assign({}, op.fx, { params: op.fx.params || {} });
+        else delete ins.fx[s];
+        break;
+      case 'mfx_state':
+        if (!ins.fx[s]) return null;
+        ins.fx[s].state = op.state || null;
+        ins.fx[s].params = {};
+        break;
+      case 'mfx_param':
+        if (!ins.fx[s]) return null;
+        ins.fx[s].params[String(op.p)] = Number(op.v);
+        break;
+      case 'mfx_opt':
+        if (!ins.fx[s]) return null;
+        ins.fx[s].on = op.on !== false;
+        ins.fx[s].mix = Math.max(0, Math.min(1, Number(op.mix)));
+        break;
+      default:
+        return null;
+    }
+    scheduleSave(room);
+    return '';
+  }
   if (!op || typeof op.track !== 'string' || !op.track) return null;
   if (op.type === 'track_del') {          // piste supprimée (ou renommée : op.to)
     delete room.tracks[op.track];
@@ -187,7 +238,9 @@ function applyOp(room, op, fromId) {
       delete tr.notes[op.id];
       break;
     case 'chan_set':
-      tr.chan = { vol: Number(op.vol) || 0, pan: Number(op.pan) || 0, pitch: Number(op.pitch) || 0, col: op.col !== undefined ? Number(op.col) || 0 : (tr.chan && tr.chan.col) || 0 };
+      tr.chan = { vol: Number(op.vol) || 0, pan: Number(op.pan) || 0, pitch: Number(op.pitch) || 0,
+                  col: op.col !== undefined ? Number(op.col) || 0 : (tr.chan && tr.chan.col) || 0,
+                  ins: op.ins !== undefined ? Math.max(0, Math.min(MAX_INSERTS - 1, op.ins | 0)) : (tr.chan && tr.chan.ins) || 0 };
       break;
     case 'patch_set':
       if (typeof op.patch !== 'string' || op.patch.length > 400000) return null;
@@ -276,6 +329,7 @@ wss.on('connection', (ws, req) => {
       if (len > data.length - 4) return;
       let hdr;
       try { hdr = JSON.parse(data.subarray(4, 4 + len).toString('utf8')); } catch (_) { return; }
+      if (hdr.t === 'sample_put') { storeSample(room, me, hdr, data.subarray(4 + len)); return; }
       const live = hdr.to === '*needs';   // son en direct : à tous ceux qui écoutent sans avoir les plugins
       const targets = live
         ? [...(room.needs[hdr.track] ? room.needs[hdr.track].keys() : [])].map(id => room.users.get(id)).filter(u => u && u.id !== me.id && u.live && !u.lock)
@@ -316,7 +370,7 @@ wss.on('connection', (ws, req) => {
       me = { id: 'u' + (nextUserId++), name: String(msg.name || 'Anonyme').slice(0, 32), color, focus: '', track: '', cursor: null, live: false, lock: false, ws };
       room.users.set(me.id, me);
       send(ws, { t: 'welcome', room: room.code, you: publicUser(me), users: [...room.users.values()].map(publicUser), state: {
-        tracks: room.tracks, bpm: room.bpm, midi: room.midi, deleted: room.deleted, song: room.song,
+        tracks: room.tracks, bpm: room.bpm, midi: room.midi, deleted: room.deleted, song: room.song, mixer: room.mixer,
         needs: Object.fromEntries(Object.entries(room.needs).map(([t, m]) => [t, [...m.keys()]])),
       } });
       broadcast(room, { t: 'user_join', user: publicUser(me) }, me.id);
@@ -334,6 +388,9 @@ wss.on('connection', (ws, req) => {
         if (track) dispatchRenderJobs(room, track);
         break;
       }
+      case 'sample_get':                  // un sample qu'on n'a pas encore
+        sendSample(room, me, String(msg.id || ''));
+        break;
       case 'presence':
         me.focus = String(msg.focus || '').slice(0, 120);
         me.track = String(msg.track || '').slice(0, 64);
@@ -403,3 +460,54 @@ httpServer.listen(PORT, () => {
   log(`Local :      ws://localhost:${PORT}`);
   log(`Pour ton pote : lance un tunnel (voir README) et donne-lui l'adresse.`);
 });
+
+// --- Samples partagés --------------------------------------------------------
+// Chaque sample est identifié par l'empreinte de son fichier (« 3f2a…c1.wav ») : le même fichier
+// n'est envoyé qu'une fois. Qui en a besoin le demande ; si le serveur ne l'a pas, il le réclame
+// aux autres participants, puis le fait suivre.
+function sampleFile(id) {
+  if (!/^[0-9a-f]{16,64}\.[a-z0-9]{2,5}$/.test(id)) return null;
+  return path.join(SAMPLE_DIR, id);
+}
+
+function sendSampleTo(u, id, buf, name) {
+  if (!u || u.ws.readyState !== 1) return;
+  const h = Buffer.from(JSON.stringify({ t: 'sample', id, name }), 'utf8');
+  const out = Buffer.alloc(4 + h.length + buf.length);
+  out.writeUInt32LE(h.length, 0);
+  h.copy(out, 4);
+  buf.copy(out, 4 + h.length);
+  u.ws.send(out, { binary: true });
+}
+
+function sendSample(room, me, id) {
+  const file = sampleFile(id);
+  if (!file) return;
+  fs.readFile(file, (err, buf) => {
+    if (!err) {
+      let name = id;
+      try { name = fs.readFileSync(file + '.name', 'utf8'); } catch (_) {}
+      sendSampleTo(me, id, buf, name);
+      return;
+    }
+    const wait = room.sampleWait[id] || (room.sampleWait[id] = new Set());
+    wait.add(me.id);
+    broadcast(room, { t: 'sample_want', id }, me.id);
+  });
+}
+
+function storeSample(room, me, hdr, buf) {
+  const id = String(hdr.id || '');
+  const file = sampleFile(id);
+  if (!file || buf.length === 0 || buf.length > MAX_SAMPLE) return;
+  const name = String(hdr.name || id).slice(0, 200);
+  fs.mkdirSync(SAMPLE_DIR, { recursive: true });
+  fs.writeFile(file, buf, err => {
+    if (err) { log(`[${room.code}] sample ${id} : ${err.message}`); return; }
+    fs.writeFile(file + '.name', name, () => {});
+    log(`[${room.code}] sample « ${name} » reçu de ${me.name} (${Math.round(buf.length / 1024)} Ko)`);
+    const wait = room.sampleWait[id];
+    delete room.sampleWait[id];
+    if (wait) for (const uid of wait) sendSampleTo(room.users.get(uid), id, buf, name);
+  });
+}

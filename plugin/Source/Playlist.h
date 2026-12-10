@@ -16,6 +16,7 @@
 //  Molette : défiler, Ctrl + molette = zoom, Alt + molette = hauteur des pistes.
 class PlaylistView : public juce::Component,
                      public juce::FileDragAndDropTarget,
+                     public juce::DragAndDropTarget,
                      public juce::TooltipClient,
                      private juce::ScrollBar::Listener
 {
@@ -69,6 +70,13 @@ public:
 
     bool isInterestedInFileDrag (const juce::StringArray&) override;
     void filesDropped (const juce::StringArray&, int x, int y) override;
+    // Depuis le Browser : pattern -> clip, son -> clip audio, MIDI -> nouveau pattern
+    bool isInterestedInDragSource (const SourceDetails&) override;
+    void itemDragMove (const SourceDetails&) override;
+    void itemDragExit (const SourceDetails&) override;
+    void itemDropped (const SourceDetails&) override;
+    /** Clip audio posé à cet endroit (piste sampler + pattern) */
+    juce::String dropAudio (const juce::File&, juce::Point<int>);
 
 private:
     void scrollBarMoved (juce::ScrollBar*, double) override;
@@ -97,9 +105,18 @@ private:
     juce::Rectangle<int> toolButton (int i) const;
     int toolAt (juce::Point<int>) const;
 
-    struct Preview { juce::uint64 rev = 0; int lo = 127, hi = 0; double len = 4.0; std::vector<std::array<double, 3>> notes; };
+    struct Preview
+    {
+        juce::uint64 rev = 0; int lo = 127, hi = 0; double len = 4.0; std::vector<std::array<double, 3>> notes;
+        juce::String soloTrack;              // une seule note, d'une seule piste : peut-être un clip audio
+    };
     const Preview& previewFor (const juce::String& pat);
     std::map<juce::String, Preview> previews;
+    /** Crêtes d'un sample (une valeur pour 256 échantillons), pour dessiner les clips audio */
+    const std::vector<float>* peaksOf (const juce::String& sampleId, double& sampleRate);
+    std::map<juce::String, std::pair<double, std::vector<float>>> peaks;
+    int waitingPeaks = 0;                  // sample pas encore décodé : on redessine bientôt
+    bool paintWaveform (juce::Graphics&, const lh::Clip&, const Preview&, juce::Rectangle<int> area, juce::Colour);
 
     LocalHeartProcessor& proc;
     juce::ScrollBar hbar { false }, vbar { true };
@@ -115,6 +132,7 @@ private:
     bool copying = false;
     juce::Rectangle<int> marquee;
     juce::Point<int> hover { -1, -1 }, panStartMouse;
+    juce::String dndPattern;                // pattern glissé depuis le Browser
     double panStartBeats = 0.0;
     int panStartY = 0;
     int lastPlayX = -1000;

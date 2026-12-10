@@ -8,9 +8,11 @@
 #include "WebSocketClient.h"
 #include "OpQueue.h"
 #include "Updater.h"
+#include "MixModel.h"
 
 namespace lh
 {
+class SampleStore;
 constexpr int kNumSlots = 64; // rack : autant d'instruments (en parallèle) et d'effets (en série) qu'on veut, jusqu'à 64
 
 //==============================================================================
@@ -71,6 +73,7 @@ struct Track
     }
     float chVol = 1.0f, chPan = 0.0f, chPitch = 0.0f;   // contrôles de la piste (volume, pan, transposition)
     juce::uint32 colour = 0;                             // couleur dans le channel rack (0 = auto)
+    int insert = 0;                                      // insert du mixer qui reçoit la piste (0 = Master)
 
     juce::var toVar() const;
     static Track fromVar (const juce::var&);
@@ -243,6 +246,34 @@ public:
     /** Version des patterns / clips : change à chaque modif */
     juce::uint64 getSongRev() const                              { return songRev; }
 
+    //== Mixer (partagé) ============================================================
+    const std::map<int, Insert>& getInserts() const              { return inserts; }
+    const Insert* findInsert (int idx) const                     { auto it = inserts.find (idx); return it != inserts.end() ? &it->second : nullptr; }
+    /** Inserts dans l'ordre d'affichage (Master en premier) */
+    std::vector<int> insertOrder() const;
+    /** Nouvel insert (renvoie son numéro, -1 si plein) */
+    int addInsert();
+    /** Réglages d'un insert (nom, couleur, volume, pan, mute, envois, ordre des effets) */
+    void setInsert (int idx, const Insert& props);
+    void deleteInsert (int idx);
+    /** Effet dans un emplacement (nullptr = le retirer) */
+    void setFx (int idx, int slot, const FxSlot* fx);
+    void setFxState (int idx, int slot, const juce::String& state);
+    void setFxParam (int idx, int slot, int param, float value);
+    void setFxOpt (int idx, int slot, bool on, float mix);
+    /** Un envoi de 'from' vers 'to' bouclerait-il le signal ? */
+    bool wouldLoop (int from, int to) const;
+    juce::var mixerToVar() const;
+    /** Remplace tout le mixer (projet ouvert), pour toute la room */
+    void loadMixer (const juce::var&);
+    bool isMixerEmpty() const;
+    juce::uint64 getMixRev() const                               { return mixRev; }
+    void addMixListener (MixListener* l)                         { mixListeners.addIfNotAlreadyThere (l); }
+    void removeMixListener (MixListener* l)                      { mixListeners.removeAllInstancesOf (l); }
+    // Solo d'un insert : à soi (comme le solo des pistes)
+    const std::set<int>& getSoloInserts() const                  { return soloInserts; }
+    void toggleInsertSolo (int idx, bool exclusive);
+
     //== Ce que joue ce FL (à soi, pas partagé) ====================================
     juce::String getCurrentPattern() const                       { return currentPattern; }
     void setCurrentPattern (const juce::String& id);
@@ -335,6 +366,8 @@ public:
     void sendBinary (const juce::var& header, const void* data, size_t size);
 
     juce::String newId() const;
+    /** Samples partagés avec la room */
+    SampleStore& getSamples()                                    { return *samples; }
 
 private:
     // WebSocketClient::Listener (thread réseau)
@@ -381,6 +414,15 @@ private:
     mutable std::map<juce::String, double> lenCache;
     bool applySong (const juce::var& op);
     void notifySong();
+    std::map<int, Insert> inserts;
+    juce::uint64 mixRev = 1;
+    bool mixToPublish = false;
+    juce::Array<MixListener*> mixListeners;
+    std::set<int> soloInserts;
+    bool applyMix (const juce::var& op, bool local);
+    void notifyMix (const MixChange&);
+    void loadMixerFromVar (const juce::var& mixer);
+    void publishMixer();
     juce::String currentPattern { defaultPattern };
     bool songMode = false, songToPublish = false;
     juce::SpinLock transportLock;
@@ -411,6 +453,7 @@ private:
     juce::uint32 lastPresenceMs = 0;
 
     std::unique_ptr<juce::PropertiesFile> settings;
+    std::unique_ptr<SampleStore> samples;
     Updater updater { Updater::Config::standard() };
     bool autoUpdate = true;
 

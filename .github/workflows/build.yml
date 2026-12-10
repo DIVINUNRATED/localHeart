@@ -65,6 +65,27 @@ jobs:
           if [ -f "$LHT.exe" ]; then LHT="$LHT.exe"; fi
           LOCALHEART_SERVER=ws://127.0.0.1:1 "$LHT" --song-test
 
+      - name: Test (mixer : inserts, effets, envois, sidechain, solo, sampler, fenêtre Mixer)
+        shell: bash
+        run: |
+          LHT=build/lhtest_artefacts/Release/lhtest
+          if [ -f "$LHT.exe" ]; then LHT="$LHT.exe"; fi
+          LOCALHEART_SERVER=ws://127.0.0.1:1 "$LHT" --mixer-test
+
+      - name: Test (Browser : rangement, écoute, glisser-déposer)
+        shell: bash
+        run: |
+          LHT=build/lhtest_artefacts/Release/lhtest
+          if [ -f "$LHT.exe" ]; then LHT="$LHT.exe"; fi
+          LOCALHEART_SERVER=ws://127.0.0.1:1 "$LHT" --browser-test
+
+      - name: Test (mixer et samples partagés, à plusieurs)
+        shell: bash
+        run: |
+          LHT=build/lhtest_artefacts/Release/lhtest
+          if [ -f "$LHT.exe" ]; then LHT="$LHT.exe"; fi
+          bash plugin/Tests/ci/mixer-room.sh "$LHT" server
+
       - name: Installateur Windows
         if: runner.os == 'Windows'
         shell: pwsh

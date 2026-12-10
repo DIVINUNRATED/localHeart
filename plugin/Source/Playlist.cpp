@@ -1,4 +1,8 @@
 #include "Playlist.h"
+#include "DragTypes.h"
+#include "BuiltinFx.h"
+#include "SampleStore.h"
+#include "BrowserIndex.h"
 #include "Icons.h"
 #include "MidiImport.h"
 
@@ -197,8 +201,70 @@ const PlaylistView::Preview& PlaylistView::previewFor (const juce::String& pat)
                 p.notes.push_back ({ n.start, n.len, (double) n.pitch });
                 p.lo = juce::jmin (p.lo, n.pitch);
                 p.hi = juce::jmax (p.hi, n.pitch);
+                p.soloTrack = p.notes.size() == 1 ? tid : juce::String();
             }
     return p;
+}
+
+const std::vector<float>* PlaylistView::peaksOf (const juce::String& id, double& rate)
+{
+    if (auto it = peaks.find (id); it != peaks.end()) { rate = it->second.first; return &it->second.second; }
+    auto smp = proc.getSession().getSamples().get (id);       // décodé en arrière-plan si besoin
+    if (smp == nullptr) { waitingPeaks = 20; return nullptr; }
+    auto& e = peaks[id];
+    e.first = smp->sampleRate;
+    const auto& a = smp->audio;
+    const int n = a.getNumSamples();
+    e.second.reserve ((size_t) (n / 256 + 1));
+    for (int i = 0; i < n; i += 256)
+    {
+        const int len = juce::jmin (256, n - i);
+        float m = 0.0f;
+        for (int c = 0; c < a.getNumChannels(); ++c) m = juce::jmax (m, a.getMagnitude (c, i, len));
+        e.second.push_back (m);
+    }
+    rate = e.first;
+    return &e.second;
+}
+
+bool PlaylistView::paintWaveform (juce::Graphics& g, const lh::Clip& c, const Preview& pv, juce::Rectangle<int> area, juce::Colour col)
+{
+    // Clip audio : une note qui joue un sample du sampler localHeart en entier
+    auto* t = proc.getSession().getTrack (pv.soloTrack);
+    if (t == nullptr || pv.notes.size() != 1) return false;
+    juce::String id;
+    for (auto& sl : t->slots)
+        if (sl.used && sl.plugin.getProperty ("file", "").toString() == "lh:sampler") { id = lh::builtin::sampleOfState (sl.state); break; }
+    if (id.isEmpty()) return false;
+    double rate = 44100.0;
+    auto* pk = peaksOf (id, rate);
+    if (pk == nullptr || pk->empty()) return true;            // pas encore là : rien plutôt qu'une note
+    const double secPerBeat = 60.0 / juce::jmax (20.0, proc.getTempo());
+    const double ppb = (double) area.getWidth() / c.len;
+    const double noteStart = pv.notes[0][0];
+    const float mid = (float) area.getCentreY(), half = (float) area.getHeight() * 0.5f - 1.0f;
+    juce::Path wave;
+    bool started = false;
+    std::vector<float> tops;
+    for (int x = 0; x < area.getWidth(); ++x)
+    {
+        const double b0 = c.offset + x / ppb - noteStart, b1 = c.offset + (x + 1) / ppb - noteStart;
+        const int i0 = (int) (b0 * secPerBeat * rate / 256.0), i1 = juce::jmax (i0 + 1, (int) (b1 * secPerBeat * rate / 256.0));
+        float m = 0.0f;
+        for (int i = juce::jmax (0, i0); i < i1 && i < (int) pk->size(); ++i) m = juce::jmax (m, (*pk)[(size_t) i]);
+        tops.push_back (juce::jmin (1.0f, m));
+    }
+    for (size_t x = 0; x < tops.size(); ++x)
+    {
+        const float px = (float) area.getX() + (float) x, py = mid - tops[x] * half;
+        if (! started) { wave.startNewSubPath (px, mid); started = true; }
+        wave.lineTo (px, py);
+    }
+    for (size_t x = tops.size(); x-- > 0;) wave.lineTo ((float) area.getX() + (float) x, mid + tops[x] * half);
+    wave.closeSubPath();
+    g.setColour (col);
+    g.fillPath (wave);
+    return true;
 }
 
 void PlaylistView::paint (juce::Graphics& g)
@@ -405,13 +471,13 @@ void PlaylistView::paintGrid (juce::Graphics& g, juce::Rectangle<int> r)
         paintClip (g, c, cb, selection.count (id) > 0);
     }
     // Aperçu du pattern déplacé depuis la liste
-    if (drag == Drag::pickerDrag && r.contains (hover))
+    if ((drag == Drag::pickerDrag || dndPattern.isNotEmpty()) && r.contains (hover))
     {
         lh::Clip ghost;
-        ghost.pat = dragPattern;
+        ghost.pat = dndPattern.isNotEmpty() ? dndPattern : dragPattern;
         ghost.lane = laneAt (hover.y);
         ghost.start = snapFloor (xToBeat (hover.x));
-        ghost.len = s.patternLength (dragPattern);
+        ghost.len = s.patternLength (ghost.pat);
         g.setOpacity (0.6f);
         paintClip (g, ghost, clipBounds (ghost), false);
         g.setOpacity (1.0f);
@@ -459,6 +525,12 @@ void PlaylistView::paintClip (juce::Graphics& g, const lh::Clip& c, juce::Rectan
     if (pv.notes.empty()) return;
     auto area = cb.withTrimmedTop (head.getHeight() + 1).reduced (2, 2);
     if (area.getHeight() < 3) return;
+    if (pv.soloTrack.isNotEmpty())
+    {
+        juce::Graphics::ScopedSaveState ws (g);
+        g.reduceClipRegion (area);
+        if (paintWaveform (g, c, pv, cb.withTrimmedTop (head.getHeight() + 1).reduced (0, 2), body.brighter (0.6f))) return;
+    }
     const int range = juce::jmax (1, pv.hi - pv.lo);
     juce::Graphics::ScopedSaveState ss (g);
     g.reduceClipRegion (area);
@@ -478,6 +550,7 @@ void PlaylistView::paintClip (juce::Graphics& g, const lh::Clip& c, juce::Rectan
 
 void PlaylistView::animate()
 {
+    if (waitingPeaks > 0 && --waitingPeaks % 5 == 0) repaint();
     if (! proc.getSession().isSongMode()) { if (lastPlayX > -1000) { repaint(); lastPlayX = -1000; } return; }
     const int x = beatToX (proc.getDisplayBeat());
     if (x == lastPlayX) return;
@@ -1106,11 +1179,67 @@ void PlaylistView::laneMenu (int lane)
 }
 
 //==============================================================================
+namespace
+{
+    bool isSound (const juce::File& f)
+    {
+        const int k = lh::BrowserIndex::kindOf (f);
+        return k == lh::BrowserIndex::samples || k == lh::BrowserIndex::audio;
+    }
+}
+
 bool PlaylistView::isInterestedInFileDrag (const juce::StringArray& files)
 {
     for (auto& f : files)
-        if (f.endsWithIgnoreCase (".mid") || f.endsWithIgnoreCase (".midi")) return true;
+        if (f.endsWithIgnoreCase (".mid") || f.endsWithIgnoreCase (".midi") || isSound (juce::File (f))) return true;
     return false;
+}
+
+juce::String PlaylistView::dropAudio (const juce::File& f, juce::Point<int> p)
+{
+    int lane = 0;
+    double beat = 0.0;
+    if (gridArea().contains (p)) { lane = laneAt (p.y); beat = snapFloor (xToBeat (p.x)); }
+    else for (auto& [id, c] : proc.getSession().getClips()) lane = juce::jmax (lane, c.lane + 1);
+    juce::String err;
+    const auto pat = proc.addAudioClip (f, lane, beat, err);
+    if (err.isNotEmpty()) juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "localHeart", err);
+    repaint();
+    return pat;
+}
+
+bool PlaylistView::isInterestedInDragSource (const SourceDetails& d)
+{
+    if (lh::dnd::patternOf (d.description).isNotEmpty()) return true;
+    const auto f = lh::dnd::fileOf (d.description);
+    return isSound (f) || f.hasFileExtension ("mid;midi");
+}
+
+void PlaylistView::itemDragMove (const SourceDetails& d)
+{
+    hover = d.localPosition;
+    dndPattern = lh::dnd::patternOf (d.description);
+    repaint();
+}
+
+void PlaylistView::itemDragExit (const SourceDetails&)
+{
+    dndPattern = {};
+    hover = { -1, -1 };
+    repaint();
+}
+
+void PlaylistView::itemDropped (const SourceDetails& d)
+{
+    dndPattern = {};
+    const auto p = d.localPosition;
+    if (const auto pat = lh::dnd::patternOf (d.description); pat.isNotEmpty())
+    {
+        if (gridArea().contains (p)) placeClip (pat, laneAt (p.y), snapFloor (xToBeat (p.x)));
+    }
+    else if (const auto f = lh::dnd::fileOf (d.description); isSound (f)) dropAudio (f, p);
+    else if (f.hasFileExtension ("mid;midi")) filesDropped ({ f.getFullPathName() }, p.x, p.y);
+    repaint();
 }
 
 void PlaylistView::filesDropped (const juce::StringArray& files, int x, int y)
@@ -1119,6 +1248,7 @@ void PlaylistView::filesDropped (const juce::StringArray& files, int x, int y)
     auto& s = proc.getSession();
     for (auto& f : files)
     {
+        if (isSound (juce::File (f))) { dropAudio (juce::File (f), { x, y }); continue; }
         lh::MidiItem item;
         juce::String err;
         if (! lh::importMidiFile (juce::File (f), item, err)) continue;

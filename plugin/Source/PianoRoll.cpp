@@ -1176,11 +1176,17 @@ bool SharedPianoRoll::keyPressed (const juce::KeyPress& k)
 //==============================================================================
 bool SharedPianoRoll::isInterestedInDragSource (const SourceDetails& d)
 {
-    return d.description.toString().startsWith ("lhmidi:");
+    const auto s = d.description.toString();
+    return s.startsWith ("lhmidi:") || (s.startsWith ("lhfile:") && (s.endsWithIgnoreCase (".mid") || s.endsWithIgnoreCase (".midi")));
 }
 
 void SharedPianoRoll::itemDropped (const SourceDetails& d)
 {
+    if (d.description.toString().startsWith ("lhfile:"))
+    {
+        importMidiFiles ({ d.description.toString().substring (7) }, juce::jmax (0.0, snap (xToBeat (d.localPosition.x))), true);
+        return;
+    }
     insertMidi (d.description.toString().fromFirstOccurrenceOf ("lhmidi:", false, false),
                 juce::jmax (0.0, snap (xToBeat (d.localPosition.x))));
 }

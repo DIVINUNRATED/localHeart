@@ -1,4 +1,5 @@
 #include "PluginLibrary.h"
+#include "BuiltinFx.h"
 #include <set>
 
 #if JUCE_MAC
@@ -230,6 +231,8 @@ juce::Array<juce::PluginDescription> PluginLibrary::getTypes() const
     for (auto& d : knownList.getTypes())
         if (! d.name.containsIgnoreCase ("localHeart"))
             out.add (d);
+    for (auto& i : builtin::list())                 // sons intégrés : toujours là
+        out.add (builtin::describe (i));
 
     std::sort (out.begin(), out.end(), [] (const auto& a, const auto& b)
     {
@@ -253,6 +256,14 @@ juce::var PluginLibrary::describe (const juce::PluginDescription& d)
 
 bool PluginLibrary::findMatch (const juce::var& desc, juce::PluginDescription& out) const
 {
+    // Sons intégrés à localHeart : tout le monde les a
+    if (desc.getProperty ("format", "").toString() == builtin::formatName)
+    {
+        auto* i = builtin::find (desc.getProperty ("file", "").toString());
+        if (i == nullptr) return false;
+        out = builtin::describe (*i);
+        return true;
+    }
     // Tests : faire comme si cet ordinateur n'avait aucun plugin
     static const bool none = juce::SystemStats::getEnvironmentVariable ("LOCALHEART_NO_PLUGINS", {}) == "1";
     if (none) return false;
@@ -289,6 +300,13 @@ std::unique_ptr<juce::AudioPluginInstance> PluginLibrary::create (const juce::Pl
                                                                   double sampleRate, int blockSize,
                                                                   juce::String& error)
 {
+    if (builtin::isBuiltin (d))
+    {
+        auto p = builtin::create (d.fileOrIdentifier);
+        if (p == nullptr) { error = "Son intégré inconnu : " + d.name; return nullptr; }
+        p->setRateAndBufferSizeDetails (sampleRate, blockSize);
+        return p;
+    }
     return formatManager.createPluginInstance (d, sampleRate, blockSize, error);
 }
 } // namespace lh

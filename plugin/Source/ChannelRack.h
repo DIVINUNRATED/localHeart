@@ -12,7 +12,10 @@
 //  Voyant : clic = muet, clic droit / Ctrl + clic = solo.  Nom : clic = choisir l'instrument
 //  (le piano roll l'édite), double-clic = ouvrir son interface, clic droit = menu, glisser vers FL = MIDI.
 //  Pas : clic = poser / enlever (en glissant on peint), clic droit = enlever.
-class ChannelRackView : public juce::Component, private juce::ChangeListener
+class ChannelRackView : public juce::Component,
+                        public juce::DragAndDropTarget,
+                        public juce::FileDragAndDropTarget,
+                        private juce::ChangeListener
 {
 public:
     explicit ChannelRackView (LocalHeartProcessor&);
@@ -21,6 +24,7 @@ public:
     std::function<void (const juce::String& track)> onOpenPianoRoll;
     std::function<void (const juce::String& track)> onOpenInstrument;   // double-clic sur le nom
     std::function<void (juce::Component* target)> onAddChannel;         // bouton +
+    std::function<void (int insert)> onOpenMixer;                       // case de l'insert : voir dans le mixer
     std::function<juce::Colour (const juce::String& userId)> colourForUser;
 
     static constexpr int rowH = 34, ledX = 8, knobW = 26, nameW = 150, stepsX = ledX + 18 + knobW * 2 + 8 + nameW + 8;
@@ -39,9 +43,25 @@ public:
     void mouseExit (const juce::MouseEvent&) override;
     void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
 
+    // Depuis le Browser : instrument = nouvelle piste ; son = nouvelle piste sampler
+    // (ou nouveau sample si on le lâche sur une piste sampler)
+    bool isInterestedInDragSource (const SourceDetails&) override;
+    void itemDragMove (const SourceDetails&) override;
+    void itemDragExit (const SourceDetails&) override;
+    void itemDropped (const SourceDetails&) override;
+    bool isInterestedInFileDrag (const juce::StringArray&) override;
+    void fileDragMove (const juce::StringArray&, int x, int y) override;
+    void fileDragExit (const juce::StringArray&) override;
+    void filesDropped (const juce::StringArray&, int x, int y) override;
+    /** Pose un son ou un instrument à cet endroit ; renvoie le nom de la piste touchée */
+    juce::String dropAt (const juce::File&, const juce::PluginDescription*, juce::Point<int>);
+
 private:
     void changeListenerCallback (juce::ChangeBroadcaster*) override;
-    enum class Zone { none, led, pan, vol, name, steps, preview, add };
+    enum class Zone { none, led, pan, vol, name, insert, steps, preview, add };
+    static constexpr int insertW = 28;
+    juce::Rectangle<int> insertBox (int row) const;
+    void insertMenu (const juce::String& track);
     Zone zoneAt (juce::Point<int>, int& row, int& step) const;
     juce::Rectangle<int> rowBounds (int row) const     { return { 0, headerH + row * rowH - scroll, getWidth(), rowH }; }
     juce::Rectangle<int> addBounds() const;
@@ -63,4 +83,5 @@ private:
     bool paintOn = true, dragged = false;
     std::set<int> painted;
     juce::String lastSig;
+    int dropRow = -2;              // ligne survolée pendant un glisser (-1 : nouvelle piste)
 };

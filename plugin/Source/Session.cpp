@@ -1,4 +1,5 @@
 #include "Session.h"
+#include "SampleStore.h"
 
 namespace lh
 {
@@ -138,6 +139,7 @@ juce::var Track::toVar() const
     auto* ch = new juce::DynamicObject();
     ch->setProperty ("vol", chVol); ch->setProperty ("pan", chPan); ch->setProperty ("pitch", chPitch);
     if (colour != 0) ch->setProperty ("col", (juce::int64) colour);
+    if (insert != 0) ch->setProperty ("ins", insert);
     o->setProperty ("chan", juce::var (ch));
     return juce::var (o);
 }
@@ -153,6 +155,7 @@ Track Track::fromVar (const juce::var& v)
         t.chPan = (float) (double) ch.getProperty ("pan", 0.0);
         t.chPitch = (float) (double) ch.getProperty ("pitch", 0.0);
         t.colour = (juce::uint32) (juce::int64) ch.getProperty ("col", 0);
+        t.insert = juce::jlimit (0, kMaxInserts - 1, (int) ch.getProperty ("ins", 0));
     }
     t.loopBeats = (double) v.getProperty ("loopBeats", 16.0);
 
@@ -219,6 +222,8 @@ Session::Session()
     first.id = defaultPattern;
     first.name = "Pattern 1";
     patterns[first.id] = first;
+    inserts[0] = Insert::makeDefault (0);        // le Master existe toujours
+    samples = std::make_unique<SampleStore> (*this);
 
     startTimerHz (60);
 }
@@ -605,6 +610,10 @@ juce::String Session::keyFor (const juce::var& op)
     if (type == "clip_set") return "C|" + op.getProperty ("clip", juce::var()).getProperty ("id", "").toString();
     if (type == "clip_del") return "C|" + op.getProperty ("id", "").toString();
     if (type == "lane_set") return "L|" + op.getProperty ("idx", 0).toString();
+    if (type == "mix_set" || type == "mix_del") return "M|" + op.getProperty ("idx", 0).toString();
+    if (type == "mfx_set" || type == "mfx_state") return "F|" + op.getProperty ("idx", 0).toString() + "|" + op.getProperty ("slot", 0).toString();
+    if (type == "mfx_opt") return "O|" + op.getProperty ("idx", 0).toString() + "|" + op.getProperty ("slot", 0).toString();
+    if (type == "mfx_param") return "Q|" + op.getProperty ("idx", 0).toString() + "|" + op.getProperty ("slot", 0).toString() + "|" + op.getProperty ("p", 0).toString();
     if (type == "param") return "p|" + track + "|" + op.getProperty ("idx", 0).toString() + "|" + op.getProperty ("p", 0).toString();
     return {};
 }
@@ -661,6 +670,7 @@ void Session::publishTrack (const Track& t, bool notify)
         auto* o = mk ("chan_set");
         o->setProperty ("vol", t.chVol); o->setProperty ("pan", t.chPan); o->setProperty ("pitch", t.chPitch);
         o->setProperty ("col", (juce::int64) t.colour);
+        o->setProperty ("ins", t.insert);
         submit (juce::var (o));
     }
     if (t.patch.isNotEmpty())
@@ -757,6 +767,8 @@ void Session::applyOp (const juce::var& op, bool local)
         notifySong();
         return;
     }
+    if (applyMix (op, local))
+        return;
     const auto trackId = op.getProperty ("track", "").toString();
     if (trackId.isEmpty()) return;
     if (type == "track_del")
@@ -803,6 +815,7 @@ bool Session::applyToTracks (std::map<juce::String, Track>& dst, const juce::var
         t.chPan = juce::jlimit (-1.0f, 1.0f, (float) (double) op.getProperty ("pan", 0.0));
         t.chPitch = juce::jlimit (-24.0f, 24.0f, (float) (double) op.getProperty ("pitch", 0.0));
         if (op.hasProperty ("col")) t.colour = (juce::uint32) (juce::int64) op.getProperty ("col", 0);
+        if (op.hasProperty ("ins")) t.insert = juce::jlimit (0, kMaxInserts - 1, (int) op.getProperty ("ins", 0));
         c.kind = ChangeKind::channel;
     }
     else if (type == "patch_set")
@@ -1388,6 +1401,14 @@ void Session::handleWelcome (const juce::var& msg)
         }
     }
 
+    // Mixer : celui de la room, ou le nôtre si la room n'en a pas encore
+    {
+        auto mixer = msg.getProperty ("state", juce::var()).getProperty ("mixer", juce::var());
+        auto* mo = mixer.getDynamicObject();
+        if (mo != nullptr && mo->getProperties().size() > 0) loadMixerFromVar (mixer);
+        else mixToPublish = ! isMixerEmpty();
+    }
+
     std::vector<Track> toPublish;
     if (locked)
     {
@@ -1425,6 +1446,8 @@ void Session::handleWelcome (const juce::var& msg)
         for (auto& [i, l] : lanes) setLane (i, l);
     }
     notifySong();
+    if (std::exchange (mixToPublish, false)) publishMixer();
+    notifyMix ({});
 
     for (auto* l : juce::Array<TrackListener*> (listeners))
         if (listeners.contains (l))
@@ -1432,6 +1455,7 @@ void Session::handleWelcome (const juce::var& msg)
 
     sendMode();
     notifyInstances();
+    samples->online();
 }
 
 void Session::handleText (const juce::String& text)
@@ -1560,6 +1584,10 @@ void Session::handleText (const juce::String& text)
                 break; // une seule instance rend
             }
     }
+    else if (t == "sample_want")
+    {
+        samples->wanted (msg.getProperty ("id", "").toString());
+    }
     else if (t == "renderer")
     {
         auto track = msg.getProperty ("track", "").toString();
@@ -1578,6 +1606,11 @@ void Session::handleBinary (const juce::MemoryBlock& data)
 
     auto header = juce::JSON::parse (juce::String::fromUTF8 ((const char*) b + 4, (int) len));
     const auto kind = header.getProperty ("t", "").toString();
+    if (kind == "sample")
+    {
+        samples->received (header, (const char*) b + 4 + len, data.getSize() - 4 - len);
+        return;
+    }
     if (kind != "render_data" && kind != "live_audio") return;
 
     auto track = header.getProperty ("track", "").toString();

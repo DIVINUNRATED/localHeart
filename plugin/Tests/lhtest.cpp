@@ -6,14 +6,19 @@
 //   lhtest --register-dls        (ajoute le synthé Apple intégré au cache de plugins)
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <atomic>
+#include <cstdlib>
 #include <iostream>
 #include <thread>
 #include "../Source/PluginProcessor.h"
 #include "../Source/MidiImport.h"
+#include "../Source/BuiltinFx.h"
+#include "../Source/SampleStore.h"
 #include "../Source/PluginEditor.h"
 #include "ControlTest.h"
 #include "MixTest.h"
 #include "SongTest.h"
+#include "MixerTest.h"
+#include "BrowserTest.h"
 
 #if JUCE_MAC
  #include <CoreFoundation/CoreFoundation.h>
@@ -93,8 +98,24 @@ static int registerDls()
     return found.isEmpty() ? 1 : 0;
 }
 
+static void setEnvDefault (const char* name, const juce::String& value)
+{
+    if (juce::SystemStats::getEnvironmentVariable (name, {}).isNotEmpty()) return;
+   #if JUCE_WINDOWS
+    _putenv_s (name, value.toRawUTF8());
+   #else
+    setenv (name, value.toRawUTF8(), 1);
+   #endif
+}
+
 int main (int argc, char** argv)
 {
+    // Réglages de l'interface et samples des tests : à part, jamais ceux de l'utilisateur
+    {
+        const auto tmp = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("lhtest-" + juce::String (juce::Time::currentTimeMillis()));
+        setEnvDefault ("LOCALHEART_UI_SETTINGS", tmp.getChildFile ("interface.settings").getFullPathName());
+        setEnvDefault ("LOCALHEART_SAMPLES", tmp.getChildFile ("Samples").getFullPathName());
+    }
     juce::ScopedJuceInitialiser_GUI init;
     juce::StringArray args;
     for (int i = 1; i < argc; ++i) args.add (argv[i]);
@@ -126,6 +147,12 @@ int main (int argc, char** argv)
 
     if (args.contains ("--mix-test"))
         return mixtest::run ([] { pumpMessages(); });
+    // Mixer : inserts, effets, envois, sidechain, solo, Master, sampler, projet  (--mixer-test)
+    if (args.contains ("--mixer-test"))
+        return mixertest::run ([] { pumpMessages(); });
+    // Browser : rangement, écoute, glisser-déposer partout  (--browser-test)
+    if (args.contains ("--browser-test"))
+        return browsertest::run ([] { pumpMessages(); });
 
     auto stateFile = juce::File (arg (args, "--state"));
     auto outFile = juce::File (arg (args, "--out"));
@@ -287,6 +314,42 @@ int main (int argc, char** argv)
                 n.len = 0.5;
                 lhp.setNote (n);
             }
+            // Mixer et samples (Tests/ci/mixer-room.sh)
+            else if (c == "insert") std::cout << "insert=" << lhp.mixAddInsert() << std::endl;
+            else if (c == "route") lhp.setInsertOf (st.cmd[1], st.cmd[2].getIntValue());
+            else if (c == "fx")
+            {
+                juce::String err;
+                const bool ok = lhp.mixLoadFx (st.cmd[1].getIntValue(), st.cmd[2].getIntValue(), lh::builtin::describe (*lh::builtin::find (st.cmd[3])), err);
+                std::cout << "fx " << st.cmd[3] << " " << (ok ? "ok" : err) << std::endl;
+            }
+            else if (c == "fxparam")
+                if (auto* inst = lhp.getMixer().instance (st.cmd[1].getIntValue(), st.cmd[2].getIntValue()))
+                    for (auto* prm : inst->getParameters())
+                        if (auto* rp = dynamic_cast<juce::RangedAudioParameter*> (prm); rp != nullptr && rp->getParameterID() == st.cmd[3])
+                            rp->setValueNotifyingHost (rp->convertTo0to1 (st.cmd[4].getFloatValue()));
+            if (c == "mixvol")
+                if (auto* in = lhp.getSession().findInsert (st.cmd[1].getIntValue()))
+                {
+                    auto next = *in;
+                    next.vol = st.cmd[2].getFloatValue();
+                    lhp.mixSetInsert (st.cmd[1].getIntValue(), next);
+                }
+            if (c == "sample")                          // piste sampler avec ce fichier, 4 notes
+            {
+                juce::String err;
+                const auto name = lhp.addSampleTrack (juce::File (st.cmd[1]), err);
+                std::cout << "sample_track=" << name << " " << err << std::endl;
+                for (int b = 0; b < 4; ++b)
+                {
+                    lh::Note n;
+                    n.id = "s" + juce::String (b);
+                    n.pitch = 60;
+                    n.start = b;
+                    n.len = 0.25;
+                    lhp.setNote (n);
+                }
+            }
             else if (c == "dump")
             {
                 juce::MemoryBlock m;
@@ -336,7 +399,39 @@ int main (int argc, char** argv)
         outFile.replaceWithData (mb.getData(), mb.getSize());
 
     if (auto* lhp = dynamic_cast<LocalHeartProcessor*> (proc.get()))
+    {
         std::cout << "bibliotheque_midi=" << lhp->getSession().getMidiLibrary().size() << std::endl;
+        // Mixer vu d'ici : inserts, effets (chargés ici ?), pistes routées ; samples reçus
+        auto& se = lhp->getSession();
+        for (int i : se.insertOrder())
+        {
+            auto* in = se.findInsert (i);
+            std::cout << "mixer_insert=" << i << " vol=" << in->vol << " fx=";
+            for (int sl = 0; sl < lh::kFxSlots; ++sl)
+                if (in->fx[(size_t) sl].used)
+                    std::cout << in->fx[(size_t) sl].pluginName().replace (" ", "_") << ":"
+                              << (lhp->getMixer().status (i, sl) == lh::MixerEngine::FxStatus::local ? "local" : "absent") << ",";
+            std::cout << std::endl;
+            for (int sl = 0; sl < lh::kFxSlots; ++sl)
+                if (auto* inst = lhp->getMixer().instance (i, sl))
+                {
+                    std::cout << "fxparam " << i << " " << sl;
+                    for (auto* prm : inst->getParameters())
+                        if (auto* rp = dynamic_cast<juce::RangedAudioParameter*> (prm))
+                            std::cout << " " << rp->getParameterID() << "=" << juce::String (rp->convertFrom0to1 (rp->getValue()), 2);
+                    std::cout << std::endl;
+                }
+        }
+        for (auto& [id, t] : se.getTracks())
+        {
+            if (t.insert != 0) std::cout << "route " << id << "=" << t.insert << std::endl;
+            for (auto& sl : t.slots)
+                if (sl.used)
+                    if (const auto sid = lh::builtin::sampleOfState (sl.state); sid.isNotEmpty())
+                        std::cout << "sample " << id << " fichier=" << (se.getSamples().hasFile (sid) ? 1 : 0)
+                                  << " decode=" << (se.getSamples().get (sid) != nullptr ? 1 : 0) << std::endl;
+        }
+    }
     std::cout << "niveaux=";
     for (double v : perSecond) std::cout << juce::String (v, 4) << " ";
     std::cout << std::endl;

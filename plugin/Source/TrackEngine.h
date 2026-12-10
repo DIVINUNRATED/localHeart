@@ -79,6 +79,8 @@ public:
     void removePlugin (int slot);
     void openPluginWindow (int slot);
     void pushFullState (int slot);
+    juce::AudioPluginInstance* getInstance (int slot) const;
+    juce::DocumentWindow* getPluginWindow (int slot) const;
 
     enum class SlotStatus { empty, local, missing };
     SlotStatus getSlotStatus (int slot) const;

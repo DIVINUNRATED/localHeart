@@ -91,7 +91,8 @@ target_sources(localHeart PRIVATE
     Source/FlLinkPage.cpp
     Source/ColourPalette.cpp
     Source/AudioInput.cpp
-    Source/AudioPage.cpp)
+    Source/AudioPage.cpp
+    Source/Sampler.cpp)
 
 if(APPLE)
     target_sources(localHeart PRIVATE Source/WebSocketClient_mac.mm)

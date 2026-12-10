@@ -468,6 +468,10 @@ inline void audioInput (mixtest::Rig& r, LocalHeartEditor& ed, const std::functi
     ed.getWorkspace().show ("settings", false);
 }
 
+}
+#include "SamplerTest.h"
+namespace studiotest
+{
 inline int run (const std::function<void()>& pumpOnce)
 {
     auto pump = [&] { for (int i = 0; i < 12; ++i) pumpOnce(); };
@@ -492,6 +496,9 @@ inline int run (const std::function<void()>& pumpOnce)
 
     std::cout << "--- entree audio" << std::endl;
     audioInput (*r, *ed, pump);
+
+    std::cout << "--- sampler" << std::endl;
+    sampler (*r, *ed, pump);
 
     edp.reset();
     r.reset();

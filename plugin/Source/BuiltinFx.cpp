@@ -1,4 +1,4 @@
-#include "BuiltinFx.h"
+#include "BuiltinBase.h"
 #include "Session.h"
 #include "SampleStore.h"
 #include "Theme.h"
@@ -7,110 +7,7 @@ namespace lh::builtin
 {
 namespace
 {
-    juce::String u (const char* s) { return juce::String::fromUTF8 (s); }
 
-    //==========================================================================
-    class Base : public juce::AudioPluginInstance
-    {
-    public:
-        Base (const Info& i, const BusesProperties& b) : AudioPluginInstance (b), info (i) {}
-
-        void fillInPluginDescription (juce::PluginDescription& d) const override { d = describe (info); }
-        const juce::String getName() const override             { return u (info.name); }
-        void releaseResources() override                        {}
-        double getTailLengthSeconds() const override            { return tail; }
-        bool acceptsMidi() const override                       { return info.instrument; }
-        bool producesMidi() const override                      { return false; }
-        bool hasEditor() const override                         { return true; }
-        juce::AudioProcessorEditor* createEditor() override;
-        int getNumPrograms() override                           { return 1; }
-        int getCurrentProgram() override                        { return 0; }
-        void setCurrentProgram (int) override                   {}
-        const juce::String getProgramName (int) override        { return {}; }
-        void changeProgramName (int, const juce::String&) override {}
-
-        bool isBusesLayoutSupported (const BusesLayout& l) const override
-        {
-            if (l.getMainOutputChannelSet() != juce::AudioChannelSet::stereo()) return false;
-            if (! info.instrument && l.getMainInputChannelSet() != juce::AudioChannelSet::stereo()) return false;
-            if (l.inputBuses.size() > 1)
-            {
-                const auto sc = l.getChannelSet (true, 1);
-                if (! sc.isDisabled() && sc != juce::AudioChannelSet::stereo()) return false;
-            }
-            return true;
-        }
-
-        void getStateInformation (juce::MemoryBlock& mb) override
-        {
-            juce::XmlElement x ("LH");
-            for (auto* p : getParameters())
-                if (auto* r = dynamic_cast<juce::RangedAudioParameter*> (p))
-                    x.setAttribute (r->getParameterID(), r->getValue());
-            writeExtra (x);
-            copyXmlToBinary (x, mb);
-        }
-
-        void setStateInformation (const void* data, int size) override
-        {
-            auto x = getXmlFromBinary (data, size);
-            if (x == nullptr) return;
-            for (auto* p : getParameters())
-                if (auto* r = dynamic_cast<juce::RangedAudioParameter*> (p))
-                    if (x->hasAttribute (r->getParameterID()))
-                        r->setValueNotifyingHost ((float) x->getDoubleAttribute (r->getParameterID()));
-            readExtra (*x);
-        }
-
-        const Info& info;
-
-    protected:
-        virtual void writeExtra (juce::XmlElement&) const {}
-        virtual void readExtra (const juce::XmlElement&) {}
-
-        juce::AudioParameterFloat* addFloat (const char* id, const juce::String& name, juce::NormalisableRange<float> r, float def, const char* unit = "")
-        {
-            auto* p = new juce::AudioParameterFloat (juce::ParameterID { id, 1 }, name, r, def,
-                                                     juce::AudioParameterFloatAttributes().withLabel (u (unit)));
-            addHostedParameter (std::unique_ptr<HostedParameter> (p));
-            return p;
-        }
-        juce::AudioParameterChoice* addChoice (const char* id, const juce::String& name, juce::StringArray items, int def)
-        {
-            auto* p = new juce::AudioParameterChoice (juce::ParameterID { id, 1 }, name, items, def);
-            addHostedParameter (std::unique_ptr<HostedParameter> (p));
-            return p;
-        }
-        juce::AudioParameterBool* addBool (const char* id, const juce::String& name, bool def)
-        {
-            auto* p = new juce::AudioParameterBool (juce::ParameterID { id, 1 }, name, def);
-            addHostedParameter (std::unique_ptr<HostedParameter> (p));
-            return p;
-        }
-        static juce::NormalisableRange<float> logRange (float lo, float hi)
-        {
-            juce::NormalisableRange<float> r (lo, hi);
-            r.setSkewForCentre (std::sqrt (lo * hi));
-            return r;
-        }
-        double bpm() const
-        {
-            if (auto* ph = getPlayHead())
-                if (auto pos = ph->getPosition())
-                    if (auto b = pos->getBpm()) return juce::jlimit (20.0, 999.0, *b);
-            return 120.0;
-        }
-        double tail = 0.0;
-        static BusesProperties effectBuses (bool sidechain = false)
-        {
-            auto b = BusesProperties().withInput ("Input", juce::AudioChannelSet::stereo(), true)
-                                      .withOutput ("Output", juce::AudioChannelSet::stereo(), true);
-            if (sidechain) b = b.withInput ("Sidechain", juce::AudioChannelSet::stereo(), false);
-            return b;
-        }
-    };
-
-    float dbToGain (float db) { return juce::Decibels::decibelsToGain (db, -100.0f); }
 
     //==========================================================================
     class Eq final : public Base
@@ -450,155 +347,6 @@ namespace
     };
 
     //==========================================================================
-    // Sampler : joue un sample partagé avec la room, transposé selon la note
-    class Sampler final : public Base
-    {
-    public:
-        explicit Sampler (const Info& i)
-            : Base (i, BusesProperties().withOutput ("Output", juce::AudioChannelSet::stereo(), true))
-        {
-            root = new juce::AudioParameterInt (juce::ParameterID { "root", 1 }, u ("Note de base"), 0, 127, 60);
-            addHostedParameter (std::unique_ptr<HostedParameter> (root));
-            gain = addFloat ("gain", "Volume", { -36.0f, 12.0f }, 0.0f, "dB");
-            atk = addFloat ("atk", "Attaque", logRange (0.5f, 2000.0f), 1.0f, "ms");
-            rel = addFloat ("rel", "Release", logRange (5.0f, 5000.0f), 120.0f, "ms");
-            oneShot = addBool ("one", u ("One-shot (joue tout le sample)"), false);
-            tune = addFloat ("tune", "Accordage", { -24.0f, 24.0f }, 0.0f, "demi-tons");
-            // un sample qui arrive (téléchargé ou décodé) : on le prend
-            watchToken = session->getSamples().watch ([this] { if (getSampleId().isNotEmpty() && currentSample() == nullptr) refresh(); });
-        }
-        ~Sampler() override
-        {
-            session->getSamples().unwatch (watchToken);
-        }
-
-        juce::String getSampleId() const                 { const juce::ScopedLock sl (idLock); return sampleId; }
-        void setSample (const juce::String& id)
-        {
-            {
-                const juce::ScopedLock sl (idLock);
-                if (id == sampleId) return;
-                sampleId = id;
-            }
-            refresh();
-            updateHostDisplay (ChangeDetails().withNonParameterStateChanged (true));
-        }
-        std::shared_ptr<const SampleStore::Sample> currentSample() const { const juce::ScopedLock sl (idLock); return sample; }
-
-        void prepareToPlay (double sr, int) override { rate = sr; for (auto& v : voices) v.active = false; }
-        void processBlock (juce::AudioBuffer<float>& b, juce::MidiBuffer& midi) override
-        {
-            b.clear();
-            const SampleStore::Sample* s = audioSample.load();
-            if (s != lastSample) { for (auto& v : voices) v.active = false; lastSample = s; }
-            int at = 0;
-            for (const auto m : midi)
-            {
-                render (b, at, m.samplePosition, s);
-                at = m.samplePosition;
-                const auto msg = m.getMessage();
-                if (msg.isNoteOn())
-                {
-                    startVoice (msg.getNoteNumber(), msg.getFloatVelocity(), s);
-                }
-                else if (msg.isNoteOff())
-                {
-                    if (! oneShot->get())
-                        for (auto& v : voices)
-                            if (v.active && v.note == msg.getNoteNumber()) v.releasing = true;
-                }
-                else if (msg.isAllNotesOff() || msg.isAllSoundOff())
-                {
-                    for (auto& v : voices) v.releasing = true;
-                }
-            }
-            render (b, at, b.getNumSamples(), s);
-        }
-
-    private:
-        struct Voice { bool active = false, releasing = false; int note = 60; double pos = 0.0, step = 1.0; float vel = 1.0f, env = 0.0f; };
-
-        void startVoice (int note, float vel, const SampleStore::Sample* s)
-        {
-            if (s == nullptr) return;
-            Voice* v = nullptr;
-            for (auto& x : voices) if (! x.active) { v = &x; break; }
-            if (v == nullptr) { v = &voices[0]; for (auto& x : voices) if (x.pos > v->pos) v = &x; }
-            v->active = true;
-            v->releasing = false;
-            v->note = note;
-            v->pos = 0.0;
-            v->step = std::pow (2.0, (note - root->get() + tune->get()) / 12.0) * s->sampleRate / rate;
-            v->vel = vel;
-            v->env = 0.0f;
-        }
-
-        void render (juce::AudioBuffer<float>& b, int from, int to, const SampleStore::Sample* s)
-        {
-            if (s == nullptr || to <= from) return;
-            const int N = s->audio.getNumSamples();
-            const auto* sl = s->audio.getReadPointer (0);
-            const auto* sr = s->audio.getReadPointer (1);
-            const float g = dbToGain (gain->get());
-            const float up = 1.0f / juce::jmax (1.0f, (float) (rate * atk->get() * 0.001));
-            const float down = std::exp (-1.0f / juce::jmax (1.0f, (float) (rate * rel->get() * 0.001)));
-            auto* L = b.getWritePointer (0);
-            auto* R = b.getWritePointer (1);
-            for (auto& v : voices)
-            {
-                if (! v.active) continue;
-                for (int i = from; i < to; ++i)
-                {
-                    const int i0 = (int) v.pos;
-                    if (i0 >= N - 1) { v.active = false; break; }
-                    const float f = (float) (v.pos - i0);
-                    if (v.releasing) { v.env *= down; if (v.env < 1.0e-4f) { v.active = false; break; } }
-                    else v.env = juce::jmin (1.0f, v.env + up);
-                    const float a = g * v.vel * v.env;
-                    L[i] += a * (sl[i0] + f * (sl[i0 + 1] - sl[i0]));
-                    R[i] += a * (sr[i0] + f * (sr[i0 + 1] - sr[i0]));
-                    v.pos += v.step;
-                }
-            }
-        }
-
-        void refresh()
-        {
-            auto s = session->getSamples().get (getSampleId());
-            const juce::ScopedLock sl (idLock);
-            sample = s;
-            if (s != nullptr) keep.push_back (s);
-            while (keep.size() > 4) keep.erase (keep.begin());
-            audioSample = s.get();
-        }
-        void writeExtra (juce::XmlElement& x) const override { x.setAttribute ("sample", getSampleId()); }
-        void readExtra (const juce::XmlElement& x) override
-        {
-            {
-                const juce::ScopedLock sl (idLock);
-                sampleId = SampleStore::validId (x.getStringAttribute ("sample"));
-            }
-            refresh();
-        }
-
-        juce::SharedResourcePointer<Session> session;
-        juce::AudioParameterInt* root;
-        juce::AudioParameterFloat *gain, *atk, *rel, *tune;
-        juce::AudioParameterBool* oneShot;
-        juce::CriticalSection idLock;
-        juce::String sampleId;
-        std::shared_ptr<const SampleStore::Sample> sample;
-        std::vector<std::shared_ptr<const SampleStore::Sample>> keep;
-        std::atomic<const SampleStore::Sample*> audioSample { nullptr };
-        const SampleStore::Sample* lastSample = nullptr;
-        std::array<Voice, 24> voices;
-        double rate = 48000.0;
-        int watchToken = 0;
-
-        friend class SamplerView;
-    };
-
-    //==========================================================================
     // Interface des sons intégrés : un potard par réglage, aux couleurs de localHeart
     class BuiltinEditor : public juce::AudioProcessorEditor
     {
@@ -691,83 +439,15 @@ namespace
     };
 
     // Sampler : forme d'onde, nom, bouton pour charger (ou glisser un fichier dessus)
-    class SamplerView final : public BuiltinEditor, public juce::FileDragAndDropTarget, private juce::Timer
-    {
-    public:
-        explicit SamplerView (Sampler& s) : BuiltinEditor (s), sampler (s)
-        {
-            load.setButtonText ("Charger un sample...");
-            load.onClick = [this] { choose(); };
-            addAndMakeVisible (load);
-            setSize (juce::jmax (getWidth(), 560), top() + rows() * 118 + 16);
-            startTimerHz (4);
-        }
-        void paint (juce::Graphics& g) override
-        {
-            BuiltinEditor::paint (g);
-            auto r = wave();
-            g.setColour (theme::recessCol);
-            g.fillRoundedRectangle (r.toFloat(), 4.0f);
-            g.setColour (theme::faint);
-            g.drawRoundedRectangle (r.toFloat(), 4.0f, 1.0f);
-            auto s = sampler.currentSample();
-            const auto id = sampler.getSampleId();
-            g.setFont (juce::FontOptions (13.0f));
-            if (s == nullptr)
-            {
-                g.setColour (theme::dim);
-                g.drawText (id.isEmpty() ? juce::String::fromUTF8 ("Glisse un fichier audio ici, ou « Charger un sample… »")
-                                         : juce::String::fromUTF8 ("Sample en route depuis la room…"),
-                            r, juce::Justification::centred);
-                return;
-            }
-            const int N = s->audio.getNumSamples();
-            const float mid = (float) r.getCentreY(), h = r.getHeight() * 0.45f;
-            g.setColour (theme::text);
-            for (int x = 0; x < r.getWidth(); ++x)
-            {
-                const int a = (int) ((juce::int64) x * N / r.getWidth()), e = juce::jmax (a + 1, (int) ((juce::int64) (x + 1) * N / r.getWidth()));
-                auto range = s->audio.findMinMax (0, a, juce::jmin (e, N) - a);
-                g.drawVerticalLine (r.getX() + x, mid - range.getEnd() * h, mid - range.getStart() * h + 1.0f);
-            }
-            g.setColour (theme::ivory);
-            g.drawText (s->name + "  " + juce::String (s->seconds(), 2) + " s", r.reduced (6, 4), juce::Justification::topLeft);
-        }
-        void resized() override
-        {
-            BuiltinEditor::resized();
-            load.setBounds (getWidth() - 170, 8, 156, 22);
-        }
-        bool isInterestedInFileDrag (const juce::StringArray& f) override { return f.size() == 1 && SampleStore::isAudioFile (juce::File (f[0])); }
-        void filesDropped (const juce::StringArray& f, int, int) override { use (juce::File (f[0])); }
-    private:
-        int top() const override { return 150; }
-        juce::Rectangle<int> wave() const { return { 12, 42, getWidth() - 24, 100 }; }
-        void timerCallback() override { repaint (wave()); }
-        void choose()
-        {
-            chooser = std::make_unique<juce::FileChooser> ("Sample", juce::File(), "*.wav;*.aif;*.aiff;*.flac;*.ogg;*.mp3");
-            chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
-                                  [this] (const juce::FileChooser& fc) { if (fc.getResult().existsAsFile()) use (fc.getResult()); });
-        }
-        void use (const juce::File& f)
-        {
-            juce::String err;
-            const auto id = sampler.session->getSamples().addFile (f, err);
-            if (id.isEmpty()) { juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "localHeart", err); return; }
-            sampler.setSample (id);
-            repaint();
-        }
-        Sampler& sampler;
-        juce::TextButton load;
-        std::unique_ptr<juce::FileChooser> chooser;
-    };
+}
 
-    juce::AudioProcessorEditor* Base::createEditor()
-    {
-        if (auto* s = dynamic_cast<Sampler*> (this)) return new SamplerView (*s);
-        return new BuiltinEditor (*this);
-    }
+juce::AudioProcessorEditor* Base::createEditor()
+{
+    return new BuiltinEditor (*this);
+}
+
+namespace
+{
 
     juce::uint32 hashId (const char* id)
     {
@@ -828,7 +508,7 @@ std::unique_ptr<juce::AudioPluginInstance> create (const juce::String& id)
     auto* i = find (id);
     if (i == nullptr) return nullptr;
     const juce::String k (i->id);
-    if (k == "sampler") return std::make_unique<Sampler> (*i);
+    if (k == "sampler") return makeSampler (*i);
     if (k == "eq") return std::make_unique<Eq> (*i);
     if (k == "comp") return std::make_unique<Comp> (*i);
     if (k == "limit") return std::make_unique<Limiter> (*i);

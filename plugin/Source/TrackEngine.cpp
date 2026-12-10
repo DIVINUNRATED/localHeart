@@ -1,5 +1,6 @@
 #include "TrackEngine.h"
 #include "PluginWindow.h"
+#include "Sampler.h"
 #include <iostream>
 
 namespace lh
@@ -391,6 +392,7 @@ void TrackEngine::installInstance (int i, std::unique_ptr<juce::AudioPluginInsta
     s.instrument = instrument;
     inst->enableAllBuses();
     inst->prepareToPlay (sr, host.engineBlockSize());
+    if (auto* smp = builtin::asSampler (inst.get())) smp->setTrackName (id);    // sa fenêtre montre le channel
     s.watcher = std::make_unique<ParamWatcher> (*this, i);
     for (auto* p : inst->getParameters())
         p->addListener (s.watcher.get());
@@ -738,6 +740,16 @@ void TrackEngine::pushFullState (int i)
     o->setProperty ("idx", i);
     o->setProperty ("state", stateOf (i));
     session.submit (juce::var (o));
+}
+
+juce::AudioPluginInstance* TrackEngine::getInstance (int i) const
+{
+    return juce::isPositiveAndBelow (i, kNumSlots) ? live[(size_t) i].instance.get() : nullptr;
+}
+
+juce::DocumentWindow* TrackEngine::getPluginWindow (int i) const
+{
+    return juce::isPositiveAndBelow (i, kNumSlots) ? live[(size_t) i].window.get() : nullptr;
 }
 
 void TrackEngine::openPluginWindow (int i)

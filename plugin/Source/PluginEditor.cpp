@@ -75,7 +75,16 @@ LocalHeartEditor::LocalHeartEditor (LocalHeartProcessor& p)
     };
     rack.colourForUser = [this] (const juce::String& id) { return colourForUser (id); };
     rack.onOpenPianoRoll = [this] (const juce::String&) { showWindow ("piano"); };
-    rack.onOpenInstrument = [this] (const juce::String& track) { proc.openTrack (track); showWindow ("instrument"); };
+    rack.onOpenInstrument = [this] (const juce::String& track)
+    {
+        proc.openTrack (track);
+        // Piste sampler : sa fenêtre de réglages, comme un double-clic sur un channel dans FL
+        if (auto* t = proc.getSession().getTrack (track))
+            for (int i = 0; i < lh::kNumSlots; ++i)
+                if (const auto& sl = t->slots[(size_t) i]; sl.used && sl.plugin.getProperty ("file", "").toString() == "lh:sampler")
+                    if (proc.open().getInstance (i) != nullptr) { proc.openPluginWindow (i); return; }
+        showWindow ("instrument");
+    };
     rack.onOpenMixer = [this] (int insert) { mixerView.select (insert); showWindow ("mixer"); };
     rack.onAddChannel = [this] (juce::Component* target)
     {

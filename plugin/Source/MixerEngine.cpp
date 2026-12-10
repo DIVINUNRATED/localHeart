@@ -114,8 +114,67 @@ void MixerEngine::finish (juce::AudioBuffer<float>& out, int n, juce::AudioPlayH
             }
         }
 
-        // 2) Fader, pan, mute / solo (lissés)
         const auto i = (size_t) node.idx;
+        // 2) Polarité, gauche / droite, séparation stéréo, EQ de l'insert
+        if (node.phase) { b.applyGain (0, 0, n, -1.0f); b.applyGain (1, 0, n, -1.0f); }
+        if (node.swapLR)
+        {
+            dryBuf.copyFrom (0, 0, b, 0, 0, n);
+            b.copyFrom (0, 0, b, 1, 0, n);
+            b.copyFrom (1, 0, dryBuf, 0, 0, n);
+        }
+        if (std::abs (node.sep) > 1.0e-3f)
+        {
+            auto* L = b.getWritePointer (0);
+            auto* R = b.getWritePointer (1);
+            const float w = 1.0f + node.sep;
+            for (int k = 0; k < n; ++k)
+            {
+                const float m = (L[k] + R[k]) * 0.5f, sd = (L[k] - R[k]) * 0.5f * w;
+                L[k] = m + sd;
+                R[k] = m - sd;
+            }
+        }
+        auto& z = eqState[i];
+        if (node.eqOn)
+        {
+            if (node.coefRate != sr)
+            {
+                for (int band = 0; band < 3; ++band)
+                {
+                    const auto& e = node.eq[(size_t) band];
+                    const double f = juce::jlimit (20.0, sr * 0.45, (double) e.freq);
+                    const float gf = juce::Decibels::decibelsToGain (e.gain);
+                    const auto c = band == 0 ? juce::IIRCoefficients::makeLowShelf (sr, f, e.q, gf)
+                                 : band == 1 ? juce::IIRCoefficients::makePeakFilter (sr, f, e.q, gf)
+                                             : juce::IIRCoefficients::makeHighShelf (sr, f, e.q, gf);
+                    for (int k = 0; k < 5; ++k) node.coef[(size_t) band][(size_t) k] = c.coefficients[k];
+                }
+                node.coefRate = sr;
+            }
+            for (int band = 0; band < 3; ++band)
+            {
+                if (std::abs (node.eq[(size_t) band].gain) <= 0.01f) continue;
+                const auto& c = node.coef[(size_t) band];
+                for (int ch = 0; ch < 2; ++ch)
+                {
+                    float& z1 = z[(size_t) (band * 4 + ch * 2)];
+                    float& z2 = z[(size_t) (band * 4 + ch * 2 + 1)];
+                    auto* d = b.getWritePointer (ch);
+                    for (int k = 0; k < n; ++k)
+                    {
+                        const float x = d[k], y = c[0] * x + z1;
+                        z1 = c[1] * x - c[3] * y + z2;
+                        z2 = c[2] * x - c[4] * y;
+                        d[k] = y;
+                    }
+                    if (! std::isfinite (z1) || ! std::isfinite (z2)) z1 = z2 = 0.0f;
+                }
+            }
+        }
+        else z.fill (0.0f);
+
+        // 3) Fader, pan, mute / solo (lissés)
         const float gate = node.audible ? 1.0f : 0.0f;
         const float tl = node.gainL * gate, tr = node.gainR * gate;
         b.applyGainRamp (0, 0, n, lastL[i], tl);
@@ -123,13 +182,13 @@ void MixerEngine::finish (juce::AudioBuffer<float>& out, int n, juce::AudioPlayH
         lastL[i] = tl;
         lastR[i] = tr;
 
-        // 3) Crêtes
+        // 4) Crêtes
         const float pl = b.getMagnitude (0, 0, n), pr = b.getMagnitude (1, 0, n);
         if (pl > peakL[i].load()) peakL[i] = pl;
         if (pr > peakR[i].load()) peakR[i] = pr;
         if (pl > 1.0f || pr > 1.0f) clip[i] = true;
 
-        // 4) Envois (le Master, lui, sort)
+        // 5) Envois (le Master, lui, sort)
         if (node.idx == 0)
         {
             out.copyFrom (0, 0, b, 0, 0, n);
@@ -219,6 +278,11 @@ void MixerEngine::rebuildPlan()
         node.gainL = g * std::cos ((in.pan + 1.0f) * juce::MathConstants<float>::pi * 0.25f) * 1.41421356f;
         node.gainR = g * std::sin ((in.pan + 1.0f) * juce::MathConstants<float>::pi * 0.25f) * 1.41421356f;
         node.audible = ! in.muted && (solo.empty() || audible.count (i) > 0);
+        node.sep = in.sep;
+        node.swapLR = in.swapLR;
+        node.phase = in.phase;
+        node.eq = in.eq;
+        node.eqOn = in.eqActive();
         if (auto it = strips.find (i); it != strips.end())
             for (int pos = 0; pos < kFxSlots; ++pos)
             {

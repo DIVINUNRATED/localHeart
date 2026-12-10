@@ -387,6 +387,45 @@ inline void audioInput (mixtest::Rig& r, LocalHeartEditor& ed, const std::functi
     renderReal (10, {});
     check (buf.getRMSLevel (0, 0, 512) < 1.0e-4f, "AUDIO : ecoute coupee -> silence");
 
+    // Entrée branchée sur un insert du mixer (« Input » de FL) : elle passe par l'insert, même sans l'écoute
+    {
+        auto& mv = ed.getMixerView();
+        ed.showWindow ("mixer");
+        pump();
+        const int k = mv.createUpTo ((int) s.insertOrder().size());
+        check (k > 0, "MIXER : un insert pour l'entree audio (" + juce::String (k) + ")");
+        mv.setInput (k, 1);                                 // entrée 1 seule, des deux côtés
+        pump();
+        float l = 0.0f, rr = 0.0f;
+        renderReal (40, [&] (int i) { if (i >= 30) { l = juce::jmax (l, buf.getRMSLevel (0, 0, 512)); rr = juce::jmax (rr, buf.getRMSLevel (1, 0, 512)); } });
+        check (ai.routeInsert.load() == k && l > 0.12f && l < 0.2f && rr > 0.12f && rr < 0.2f,
+               "MIXER : entree 1 dans l'insert -> elle sort, des deux cotes (" + juce::String (l, 3) + " / " + juce::String (rr, 3) + ")");
+        mv.setInput (k, 2);
+        pump();
+        l = 0.0f;
+        renderReal (30, [&] (int i) { if (i >= 20) l = juce::jmax (l, buf.getRMSLevel (0, 0, 512)); });
+        check (l > 0.06f && l < 0.11f, "MIXER : entree 2 (plus faible) dans l'insert (" + juce::String (l, 3) + ")");
+        {
+            auto in = *s.findInsert (k);
+            in.muted = true;
+            p.mixSetInsert (k, in);
+        }
+        pump();
+        renderReal (12, {});
+        check (buf.getRMSLevel (0, 0, 512) < 1.0e-4f, "MIXER : insert coupe -> l'entree ne sort plus (elle passe bien par lui)");
+        {
+            auto in = *s.findInsert (k);
+            in.muted = false;
+            p.mixSetInsert (k, in);
+        }
+        mv.setInput (k, -1);
+        pump();
+        renderReal (12, {});
+        check (ai.routeInsert.load() < 0 && buf.getRMSLevel (0, 0, 512) < 1.0e-4f, "MIXER : entree (aucune) -> silence");
+        ed.showWindow ("settings");
+        pump();
+    }
+
     // Enregistrement : armé, REC, FL joue depuis le temps 8 pendant ~1,2 s -> une piste Micro et son clip
     page.armButton().triggerClick();
     waitReal (150, pump);

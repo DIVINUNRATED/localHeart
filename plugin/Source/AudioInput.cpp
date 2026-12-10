@@ -130,7 +130,7 @@ void AudioInput::audioDeviceIOCallbackWithContext (const float* const* in, int n
     if (ch == 1) peaks[1] = peaks[0].load();
 
     // Écoute : en stéréo (une entrée mono va des deux côtés)
-    if (monitor.load())
+    if (monitor.load() || routeInsert.load() >= 0)
     {
         const auto w = fifo.write (juce::jmin (n, fifo.getFreeSpace()));
         auto put = [&] (int start, int size, int from)
@@ -192,6 +192,20 @@ void AudioInput::addMonitor (juce::AudioBuffer<float>& buf, int n, double hostRa
     {
         if (r.blockSize1 > 0) buf.addFrom (c, 0, fifoBuf, c, r.startIndex1, r.blockSize1);
         if (r.blockSize2 > 0) buf.addFrom (c, r.blockSize1, fifoBuf, c, r.startIndex2, r.blockSize2);
+    }
+}
+
+void AudioInput::addToInsert (juce::AudioBuffer<float>& buf, int n, double hostRate)
+{
+    if (std::abs (rate.load() - hostRate) > 1.0) { fifo.reset(); return; }
+    if (fifo.getNumReady() > n * 3) { auto skipR = fifo.read (fifo.getNumReady() - n); juce::ignoreUnused (skipR); }
+    const auto r = fifo.read (juce::jmin (n, fifo.getNumReady()));
+    const int mode = routeChans.load();
+    for (int c = 0; c < juce::jmin (2, buf.getNumChannels()); ++c)
+    {
+        const int from = mode == 1 ? 0 : mode == 2 ? 1 : c;
+        if (r.blockSize1 > 0) buf.addFrom (c, 0, fifoBuf, from, r.startIndex1, r.blockSize1);
+        if (r.blockSize2 > 0) buf.addFrom (c, r.blockSize1, fifoBuf, from, r.startIndex2, r.blockSize2);
     }
 }
 

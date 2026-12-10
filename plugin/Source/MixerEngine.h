@@ -27,6 +27,8 @@ public:
     void begin (int numSamples);
     /** Tampon d'entrée d'un insert (Master s'il n'existe pas) */
     juce::AudioBuffer<float>& input (int insertIdx);
+    /** L'insert a-t-il un tampon dans le traitement en cours (thread audio) */
+    bool hasBus (int insertIdx) const       { return juce::isPositiveAndBelow (insertIdx, kMaxInserts) && plan->busOf[(size_t) insertIdx] >= 0; }
     /** Effets, faders, envois, Master -> out (remplacé) */
     void finish (juce::AudioBuffer<float>& out, int numSamples, juce::AudioPlayHead*);
     juce::CriticalSection& lockAudio()                          { return audioLock; }
@@ -76,6 +78,11 @@ private:
         int idx = 0, bus = 0;
         float gainL = 1.0f, gainR = 1.0f;
         bool audible = true;
+        float sep = 0.0f;
+        bool swapLR = false, phase = false, eqOn = false;
+        std::array<EqBand, 3> eq;
+        double coefRate = 0.0;                       // coefficients calculés pour cette fréquence
+        std::array<std::array<float, 5>, 3> coef {};
         std::vector<FxRef> fx;
         std::vector<SendRef> sends;
     };
@@ -115,6 +122,7 @@ private:
     juce::AudioBuffer<float> fxBuf, dryBuf;
     juce::MidiBuffer noMidi;
     std::array<float, kMaxInserts> lastL {}, lastR {}, lastGate {};
+    std::array<std::array<float, 12>, kMaxInserts> eqState {};    // EQ : 3 bandes x (z1, z2) x 2 canaux
     std::array<std::atomic<float>, kMaxInserts> peakL {}, peakR {};
     std::array<std::atomic<bool>, kMaxInserts> clip {};
     double sr = 48000.0;

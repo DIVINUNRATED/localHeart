@@ -251,6 +251,8 @@ public:
     const Insert* findInsert (int idx) const                     { auto it = inserts.find (idx); return it != inserts.end() ? &it->second : nullptr; }
     /** Inserts dans l'ordre d'affichage (Master en premier) */
     std::vector<int> insertOrder() const;
+    /** Numéro affiché d'un insert : sa place dans le mixer (0 = Master) */
+    int insertNumber (int idx) const;
     /** Nouvel insert (renvoie son numéro, -1 si plein) */
     int addInsert();
     /** Réglages d'un insert (nom, couleur, volume, pan, mute, envois, ordre des effets) */

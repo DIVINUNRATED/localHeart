@@ -276,6 +276,7 @@ void LocalHeartProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::
         }
     }
 
+    bool inputRouted = false;
     {
         // Toutes les pistes de la room, chacune dans son insert du mixer, puis le mixer jusqu'au Master
         const juce::ScopedLock ml (mixer->lockAudio());
@@ -286,6 +287,13 @@ void LocalHeartProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::
             for (auto* e : audioEngines)
                 e->process (mixer->input (e->getInsert()), n, t, e == audioCurrent ? midi : noMidi, scratch);
         }
+        // Entrée audio branchée sur un insert (comme « Input » dans le mixer de FL)
+        if (auto* ai = audioInPtr.load())
+            if (const int k = ai->routeInsert.load(); k >= 0 && mixer->hasBus (k))
+            {
+                ai->addToInsert (mixer->input (k), n, currentSampleRate);
+                inputRouted = true;
+            }
         mixer->finish (buffer, n, head);
     }
     if (session->isMainInstance (this))
@@ -294,7 +302,7 @@ void LocalHeartProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::
     if (auto* ai = audioInPtr.load())
     {
         ai->transport (playing && session->isRecording() && ai->armed.load(), ppq, n);
-        ai->addMonitor (buffer, n, currentSampleRate);
+        if (! inputRouted) ai->addMonitor (buffer, n, currentSampleRate);
     }
     renderPreview (buffer, n);
     midi.clear();

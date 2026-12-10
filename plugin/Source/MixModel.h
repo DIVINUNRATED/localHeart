@@ -76,6 +76,17 @@ struct Send
     bool sidechain = false;         // vers l'entrée sidechain des effets de l'insert visé
 };
 
+/** Une bande de l'EQ de l'insert (comme celle des inserts de FL) */
+struct EqBand
+{
+    float gain = 0.0f;              // dB, -18..+18
+    float freq = 1000.0f;           // Hz
+    float q = 0.7f;                 // largeur (0.2..6)
+    bool operator== (const EqBand& o) const { return gain == o.gain && freq == o.freq && q == o.q; }
+};
+constexpr float kEqMaxDb = 18.0f;
+inline std::array<EqBand, 3> defaultEq()   { return { EqBand { 0.0f, 90.0f, 0.7f }, EqBand { 0.0f, 1500.0f, 1.0f }, EqBand { 0.0f, 8000.0f, 0.7f } }; }
+
 struct Insert
 {
     juce::String name;
@@ -83,6 +94,10 @@ struct Insert
     float vol = 0.8f;               // fader (0.8 = 0 dB)
     float pan = 0.0f;
     bool muted = false;
+    float sep = 0.0f;               // séparation stéréo : -1 = mono, 0 = telle quelle, +1 = deux fois plus large
+    bool swapLR = false;            // inverser gauche / droite
+    bool phase = false;             // inverser la polarité
+    std::array<EqBand, 3> eq = defaultEq();   // grave (plateau), médium (cloche), aigu (plateau)
     int order = 0;                  // place dans le mixer
     std::map<int, Send> sends;      // vers d'autres inserts ; 0 = Master
     std::array<int, kFxSlots> chain {};   // ordre de traitement des emplacements d'effets
@@ -103,6 +118,7 @@ struct Insert
     }
 
     int usedFx() const              { int n = 0; for (auto& f : fx) if (f.used) ++n; return n; }
+    bool eqActive() const           { for (auto& b : eq) if (std::abs (b.gain) > 0.01f) return true; return false; }
     /** Position (0..kFxSlots-1) d'un emplacement dans la chaîne */
     int positionOf (int slot) const { for (int i = 0; i < kFxSlots; ++i) if (chain[(size_t) i] == slot) return i; return -1; }
 
@@ -115,6 +131,15 @@ struct Insert
         o->setProperty ("vol", vol);
         o->setProperty ("pan", pan);
         if (muted) o->setProperty ("mute", true);
+        if (sep != 0.0f) o->setProperty ("sep", sep);
+        if (swapLR) o->setProperty ("swap", true);
+        if (phase) o->setProperty ("phase", true);
+        if (eq != defaultEq())
+        {
+            juce::Array<juce::var> e;
+            for (auto& b : eq) e.add (juce::var (juce::Array<juce::var> { b.gain, b.freq, b.q }));
+            o->setProperty ("eq", juce::var (e));
+        }
         o->setProperty ("ord", order);
         juce::Array<juce::var> s;
         for (auto& [to, snd] : sends)
@@ -136,6 +161,16 @@ struct Insert
         vol = juce::jlimit (0.0f, 1.0f, (float) (double) v.getProperty ("vol", vol));
         pan = juce::jlimit (-1.0f, 1.0f, (float) (double) v.getProperty ("pan", pan));
         muted = (bool) v.getProperty ("mute", false);
+        sep = juce::jlimit (-1.0f, 1.0f, (float) (double) v.getProperty ("sep", 0.0));
+        swapLR = (bool) v.getProperty ("swap", false);
+        phase = (bool) v.getProperty ("phase", false);
+        eq = defaultEq();
+        if (auto* e = v.getProperty ("eq", juce::var()).getArray(); e != nullptr && e->size() == 3)
+            for (int k = 0; k < 3; ++k)
+                if (auto* b = (*e)[k].getArray(); b != nullptr && b->size() >= 3)
+                    eq[(size_t) k] = { juce::jlimit (-kEqMaxDb, kEqMaxDb, (float) (double) (*b)[0]),
+                                       juce::jlimit (20.0f, 20000.0f, (float) (double) (*b)[1]),
+                                       juce::jlimit (0.2f, 6.0f, (float) (double) (*b)[2]) };
         order = (int) v.getProperty ("ord", order);
         if (auto* s = v.getProperty ("sends", juce::var()).getArray())
         {

@@ -118,6 +118,30 @@ inline int run (const std::function<void()>& pumpOnce)
     setIns (i2, [] (auto& in) { in.muted = false; });
     check (s.wouldLoop (i2, i1) && ! s.wouldLoop (i1, 0), "un envoi qui bouclerait est refuse");
 
+    // Comme FL : EQ, polarité, gauche / droite, séparation stéréo de l'insert
+    setIns (i2, [&] (auto& in) { in.eq[1] = { 12.0f, (float) hz (A), 1.0f }; });
+    l = level (r->play (8, pump), hz (A));
+    check (l > 3.0 * ref && l < 5.0 * ref, "EQ de l'insert : +12 dB sur la note -> 4 fois plus fort " + juce::String (l / ref, 2));
+    setIns (i2, [&] (auto& in) { in.eq = lh::defaultEq(); });
+    setIns (i1, [&] (auto& in) { in.sends.clear(); in.sends[i2] = {}; in.sends[0] = {}; });
+    setIns (i2, [] (auto& in) { in.phase = true; });
+    l = level (r->play (8, pump), hz (A));
+    check (l < off, "polarite inversee sur l'insert 2 + le meme signal en direct : ils s'annulent " + juce::String (l, 5));
+    setIns (i2, [] (auto& in) { in.phase = false; });
+    setIns (i1, [&] (auto& in) { in.sends.clear(); in.sends[i2] = {}; in.pan = -1.0f; });
+    setIns (i2, [] (auto& in) { in.swapLR = true; });
+    {
+        auto b = r->play (8, pump);
+        check (rms (b, 0) < 0.001 && rms (b, 1) > 0.01, "gauche / droite inverses : le son a gauche sort a droite " + juce::String (rms (b, 0), 5) + " / " + juce::String (rms (b, 1), 4));
+    }
+    setIns (i2, [] (auto& in) { in.swapLR = false; in.sep = -1.0f; });
+    {
+        auto b = r->play (8, pump);
+        check (rms (b, 1) > 0.01 && std::abs (rms (b, 0) - rms (b, 1)) < 0.05 * rms (b, 0), "separation stereo a fond a gauche : mono (meme niveau des deux cotes)");
+    }
+    setIns (i2, [] (auto& in) { in.sep = 0.0f; });
+    setIns (i1, [] (auto& in) { in.pan = 0.0f; });
+
     // Sidechain : un kick sur l'insert 3, envoyé dans l'entrée sidechain du compresseur de l'insert 2
     r->lh.openTrack ("Kick");
     for (double b = 0.0; b < 8.0; b += 0.5) r->note (36, b, 0.4);
@@ -264,18 +288,83 @@ inline int run (const std::function<void()>& pumpOnce)
         gesture (mv, { mv.stripBounds (a).withHeight (20).getCentre() });
         pump();
         check (mv.getSelected() == a, "clic sur le nom : insert choisi");
-        gesture (mv, { mv.routeBounds (b).getTopLeft().translated (10, 12) });
+        gesture (mv, { mv.routeBounds (b).getCentre() });
         pump();
         check (s.findInsert (a)->sends.count (b) > 0, "fleche de routage : a est envoye vers b");
-        gesture (mv, { mv.routeBounds (b).getTopLeft().translated (40, 20), mv.routeBounds (b).getTopLeft().translated (40, 60) });
+        gesture (mv, { mv.sendKnobBounds (b).getCentre(), mv.sendKnobBounds (b).getCentre().translated (0, 40) });
         pump();
         check (s.findInsert (a)->sends.count (b) > 0 && s.findInsert (a)->sends.at (b).level < 0.7f, "niveau de l'envoi baisse en glissant");
         mv.select (b);
         pump();
         check (! s.wouldLoop (b, 0) && s.wouldLoop (b, a), "depuis b, envoyer vers a ferait une boucle (refuse)");
-        gesture (mv, { mv.routeBounds (a).getTopLeft().translated (10, 12) });
+        gesture (mv, { mv.routeBounds (a).getCentre() });
         pump();
         check (s.findInsert (b)->sends.count (a) == 0, "clic sur une fleche en boucle : rien ne se passe");
+
+        // Comme FL : séparation stéréo, polarité, gauche / droite sur chaque tranche
+        gesture (mv, { mv.sepBounds (b).getCentre(), mv.sepBounds (b).getCentre().translated (0, -50) });
+        pump();
+        check (s.findInsert (b)->sep > 0.4f, "potard de separation stereo tourne (plus large) " + juce::String (s.findInsert (b)->sep, 2));
+        gesture (mv, { mv.sepBounds (b).getCentre() }, 2);
+        pump();
+        check (s.findInsert (b)->sep == 0.0f, "double-clic : separation remise a zero");
+        gesture (mv, { mv.phaseBounds (b).getCentre() });
+        gesture (mv, { mv.swapBounds (b).getCentre() });
+        pump();
+        check (s.findInsert (b)->phase && s.findInsert (b)->swapLR, "boutons polarite et gauche/droite");
+        gesture (mv, { mv.phaseBounds (b).getCentre() });
+        gesture (mv, { mv.swapBounds (b).getCentre() });
+        pump();
+        check (! s.findInsert (b)->phase && ! s.findInsert (b)->swapLR, "re-clic : eteints");
+
+        // Égaliseur de l'insert choisi : poignée 2 tirée vers le haut, potard de fréquence de la bande 1
+        const auto h2 = mv.eqHandle (1);
+        gesture (mv, { h2, h2.translated (0, -20), h2.translated (0, -30) });
+        pump();
+        check (s.findInsert (b)->eq[1].gain > 5.0f && std::abs (s.findInsert (b)->eq[1].freq - 1500.0f) < 200.0f,
+               "EQ : poignee 2 tiree vers le haut -> +" + juce::String (s.findInsert (b)->eq[1].gain, 1) + " dB vers 1,5 kHz");
+        gesture (mv, { mv.eqKnobBounds (0, 1).getCentre(), mv.eqKnobBounds (0, 1).getCentre().translated (0, -40) });
+        pump();
+        check (s.findInsert (b)->eq[0].freq > 160.0f && s.findInsert (b)->eq[0].freq < 200.0f,
+               "EQ : potard frequence de la bande 1 (une octave plus haut : " + juce::String (s.findInsert (b)->eq[0].freq, 0) + " Hz)");
+        gesture (mv, { mv.eqHandle (1) }, 2);
+        pump();
+        check (s.findInsert (b)->eq[1].gain == 0.0f, "EQ : double-clic sur la poignee -> gain 0");
+        r->lh.undo();
+        pump();
+        r->lh.undo();
+        pump();
+        check (s.findInsert (b)->eq[1].gain > 5.0f, "EQ : Ctrl+Z defait le double-clic");
+        {
+            auto x = *s.findInsert (b);
+            x.eq = lh::defaultEq();
+            r->lh.mixSetInsert (b, x);
+            pump();
+        }
+
+        // Tranches vides au bout : un clic crée les inserts jusqu'à elle (comme si elles existaient déjà)
+        {
+            const int n0 = (int) s.insertOrder().size() - 1;
+            check (mv.totalStrips() >= n0 + 8, "tranches vides affichees apres les inserts (" + juce::String (mv.totalStrips()) + ")");
+            gesture (mv, { mv.positionBounds (n0 + 3).getCentre().withY (80) });
+            pump();
+            const int n1 = (int) s.insertOrder().size() - 1;
+            check (n1 == n0 + 3 && s.insertNumber (mv.getSelected()) == n0 + 3, "clic sur la 3e tranche vide : 3 inserts crees, le dernier choisi");
+            r->lh.undo();
+            pump();
+            check ((int) s.insertOrder().size() - 1 == n0, "Ctrl+Z : les 3 d'un coup");
+            mv.select (a);
+            pump();
+            gesture (mv, { mv.routeBounds (b).withX (mv.positionBounds (n0 + 1).getX() + 5).getCentre() });
+            pump();
+            const auto order = s.insertOrder();
+            check ((int) order.size() - 1 == n0 + 1 && s.findInsert (a)->sends.count (order.back()) > 0 && mv.getSelected() == a,
+                   "fleche d'une tranche vide : l'insert est cree et a y est envoye");
+            r->lh.undo();
+            pump();
+            mv.select (a);
+            pump();
+        }
 
         // Effets : glissés depuis le Browser sur un emplacement
         mv.select (a);

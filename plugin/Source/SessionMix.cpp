@@ -27,6 +27,14 @@ std::vector<int> Session::insertOrder() const
     return out;
 }
 
+int Session::insertNumber (int idx) const
+{
+    const auto o = insertOrder();
+    for (size_t k = 0; k < o.size(); ++k)
+        if (o[k] == idx) return (int) k;
+    return 0;
+}
+
 int Session::addInsert()
 {
     for (int i = 1; i < kMaxInserts; ++i)

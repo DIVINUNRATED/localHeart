@@ -153,6 +153,14 @@ LocalHeartEditor::LocalHeartEditor (LocalHeartProcessor& p)
     if (auto* ai = proc.findAudioInput(); (ai != nullptr && ai->isOpen())
         || (ui->getBool ("audioIn.on", false) && proc.getSession().isMainInstance (&proc)))
         settings.getAudioPage().setInputOn (true);
+    // Entrée audio branchée sur un insert du mixer
+    if (const int k = ui->getInt ("audioIn.insert", -1); k >= 0)
+    {
+        auto& ai = proc.getAudioInput();
+        if (ai.routeInsert.load() < 0) { ai.routeInsert = k; ai.routeChans = juce::jlimit (0, 2, ui->getInt ("audioIn.chans", 0)); }
+    }
+    mixerView.onOpenAudioInput = [this] { settings.getAudioPage().setInputOn (true); };
+    mixerView.onAudioSettings = [this] { settings.showTab (6); showWindow ("settings"); };
     rollPanel.centreOnNotes();
     refresh();
     startTimerHz (30);

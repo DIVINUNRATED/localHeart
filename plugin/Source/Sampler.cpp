@@ -1027,7 +1027,7 @@ namespace
             onBtn.setToggleState (on, juce::dontSendNotification);
             onBtn.setButtonText ("ON");
             const int ins = sampler.session->findInsert (t->insert) != nullptr ? t->insert : 0;
-            trackBtn.setButtonText (ins == 0 ? juce::String ("M") : juce::String (ins));
+            trackBtn.setButtonText (ins == 0 ? juce::String ("M") : juce::String (sampler.session->insertNumber (ins)));
         }
         void sendChannel()
         {

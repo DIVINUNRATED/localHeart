@@ -23,6 +23,8 @@ public:
 
     std::atomic<float> gainDb { 0.0f };
     std::atomic<bool> monitor { false }, armed { false };
+    /** Insert du mixer qui reçoit l'entrée (-1 : aucun) et quelles entrées : 0 = 1 + 2 (stéréo), 1 = entrée 1, 2 = entrée 2 */
+    std::atomic<int> routeInsert { -1 }, routeChans { 0 };
 
     float level (int ch) const                       { return ch >= 0 && ch < 2 ? peaks[(size_t) ch].load() : 0.0f; }
     bool takeClip (int ch)                           { return ch >= 0 && ch < 2 && clips[(size_t) ch].exchange (false); }
@@ -34,6 +36,8 @@ public:
     void transport (bool recordNow, double ppq, int latencySamples);
     /** Ajoute l'entrée à la sortie (écoute) ; rien si la fréquence n'est pas celle de FL */
     void addMonitor (juce::AudioBuffer<float>&, int numSamples, double hostRate);
+    /** Ajoute l'entrée dans le tampon d'un insert (routeChans), même sans l'écoute */
+    void addToInsert (juce::AudioBuffer<float>&, int numSamples, double hostRate);
 
     // --- thread message ---
     struct Take { juce::File file; double startPpq = 0.0; double seconds = 0.0; };

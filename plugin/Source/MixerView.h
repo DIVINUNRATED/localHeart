@@ -1,7 +1,9 @@
 #pragma once
-// Fenêtre Mixer (F9) : le Master et les inserts en tranches (nom, couleur, pan, mute, solo, fader,
-// VU-mètre, routage), et à droite les effets de l'insert choisi (10 emplacements et plus),
-// ses envois et les pistes qui y arrivent. Tout est partagé avec la room.
+// Fenêtre Mixer (F9), comme celle de FL : échelle dB, le Master, puis les inserts numérotés en tranches
+// (voyant, solo, nom vertical, pan, séparation stéréo, polarité, gauche / droite, fader, VU-mètre,
+// flèche de routage et niveau d'envoi). Les tranches vides au bout sont les inserts pas encore utilisés :
+// un clic les crée. À droite, l'insert choisi : entrée audio, 10 emplacements d'effets (et plus),
+// égaliseur 3 bandes, envois, pistes qui y arrivent. Tout est partagé avec la room (sauf l'entrée audio).
 #include "PluginProcessor.h"
 #include "Theme.h"
 
@@ -19,7 +21,7 @@ public:
     int getSelected() const                  { return selected; }
     void select (int idx);
 
-    static constexpr int stripW = 78, masterW = 92, fxW = 270, headH = 24, slotH = 23, barH = 12;
+    static constexpr int stripW = 50, scaleW = 28, masterW = 100, fxW = 270, headH = 24, slotH = 23, barH = 12;
 
     // Géométrie (aussi pour les tests)
     juce::Rectangle<int> stripBounds (int idx) const;
@@ -29,7 +31,20 @@ public:
     juce::Rectangle<int> muteBounds (int idx) const;
     juce::Rectangle<int> soloBounds (int idx) const;
     juce::Rectangle<int> routeBounds (int idx) const;
+    juce::Rectangle<int> sendKnobBounds (int idx) const;
+    juce::Rectangle<int> sepBounds (int idx) const;
+    juce::Rectangle<int> phaseBounds (int idx) const;
+    juce::Rectangle<int> swapBounds (int idx) const;
+    juce::Rectangle<int> nameBounds (int idx) const;
+    /** Tranche à la place 'pos' (1 = premier insert), qu'il existe ou pas */
+    juce::Rectangle<int> positionBounds (int pos) const;
+    /** Première tranche vide (cliquer : un insert de plus) */
     juce::Rectangle<int> addBounds() const;
+    int totalStrips() const;                         // tranches montrées (inserts + vides), sans le Master
+    juce::Rectangle<int> inputBounds() const;
+    juce::Rectangle<int> eqGraphBounds() const;
+    juce::Rectangle<int> eqKnobBounds (int band, int which) const;   // which : 0 gain, 1 fréquence, 2 largeur
+    juce::Point<int> eqHandle (int band) const;
     juce::Rectangle<int> slotBounds (int pos) const;
     juce::Rectangle<int> slotLedBounds (int pos) const   { return slotBounds (pos).removeFromLeft (20); }
     juce::Rectangle<int> slotWetBounds (int pos) const   { return slotBounds (pos).removeFromRight (26); }
@@ -62,10 +77,18 @@ public:
     /** Menus (utilisés aussi par les tests) */
     void showSlotMenu (int pos);
     void showInsertMenu (int idx);
+    void showInputMenu();
+    /** Entrée audio de l'insert : -1 aucune, 0 entrées 1 + 2, 1 entrée 1, 2 entrée 2 (chez toi seulement) */
+    void setInput (int idx, int mode);
+    /** Crée les inserts jusqu'à la place 'pos' ; renvoie le dernier créé (ou -1) */
+    int createUpTo (int pos);
+
+    std::function<void()> onOpenAudioInput, onAudioSettings;
 
 private:
-    enum class Zone { none, head, pan, mute, solo, fader, meter, route, routeLevel, add,
-                      fxHead, slotLed, slotName, slotWet, moreSlots, sendLevel, sendSc, sendDel, sendAdd, trackRow, trackAdd };
+    enum class Zone { none, head, pan, sep, phase, swap, mute, solo, fader, meter, route, routeLevel, add, addRoute,
+                      fxHead, input, slotLed, slotName, slotWet, moreSlots, eqBand, eqKnob,
+                      sendLevel, sendSc, sendDel, sendAdd, trackRow, trackAdd };
     struct Hit { Zone zone = Zone::none; int idx = -1, pos = -1; juce::String track; };
     Hit hitTest (juce::Point<int>) const;
 
@@ -74,9 +97,19 @@ private:
     void scrollBarMoved (juce::ScrollBar*, double) override;
     void updateScroll();
 
-    void paintStrip (juce::Graphics&, int idx);
+    void paintStrip (juce::Graphics&, int idx, juce::Rectangle<int>, int number);
+    void paintScale (juce::Graphics&);
     void paintFxColumn (juce::Graphics&);
-    void paintKnob (juce::Graphics&, juce::Rectangle<int>, float norm, bool centred, juce::Colour);
+    void paintEq (juce::Graphics&, const lh::Insert&);
+    void paintKnob (juce::Graphics&, juce::Rectangle<int>, float norm, bool centred, juce::Colour, bool hot = false);
+    juce::String inputText() const;
+    int eqY() const;
+    int eqXOf (float hz) const;
+    int eqYOf (float db) const;
+    float eqFreqAt (int x) const;
+    float eqGainAt (int y) const;
+    int fxContentHeight() const;
+    void setEq (int idx, int band, int which, float value);
     juce::Colour insertColour (int idx) const;
     juce::Rectangle<int> stripsArea() const  { return { 0, 0, getWidth() - fxW, getHeight() - barH }; }
     juce::Rectangle<int> fxArea() const      { return { getWidth() - fxW, 0, fxW, getHeight() }; }
@@ -114,6 +147,7 @@ private:
     struct Meter { float level[2] {}, hold[2] {}; double holdAt[2] {}; };
     std::array<Meter, lh::kMaxInserts> meters;
     std::unique_ptr<juce::FileChooser> chooser;
+    juce::SharedResourcePointer<UiSettings> ui;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (MixerView)
 };

@@ -81,7 +81,7 @@ void ChannelRackView::insertMenu (const juce::String& track)
     juce::PopupMenu m;
     m.addSectionHeader (u8 ("Insert du mixer pour « ") + track + u8 (" »"));
     for (int i : s.insertOrder())
-        m.addItem (1 + i, (i == 0 ? juce::String ("M") : juce::String (i)) + "  " + s.findInsert (i)->name, true, t->insert == i);
+        m.addItem (1 + i, (i == 0 ? juce::String ("M") : juce::String (s.insertNumber (i))) + "  " + s.findInsert (i)->name, true, t->insert == i);
     m.addSeparator();
     m.addItem (1000, u8 ("Nouvel insert pour cette piste"));
     m.addItem (1001, u8 ("Voir dans le mixer (F9)"));
@@ -258,7 +258,7 @@ void ChannelRackView::paint (juce::Graphics& g)
             g.setColour (ins == 0 ? faint : text);
             g.drawRect (ib, 1);
             g.setFont (caps (12.0f));
-            g.drawText (ins == 0 ? juce::String ("M") : juce::String (ins), ib, juce::Justification::centred);
+            g.drawText (ins == 0 ? juce::String ("M") : juce::String (s.insertNumber (ins)), ib, juce::Justification::centred);
         }
         g.setColour (open ? col : col.withAlpha (0.35f));
         g.fillRect (nb);

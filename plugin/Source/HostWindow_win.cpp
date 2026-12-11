@@ -4,5 +4,8 @@ namespace lh::host
 {
 void* hideWindow (void*) { return nullptr; }
 void showWindow (void*) {}
+void raiseFullScreenWindow (void*) {}
 bool isHidden (void*) { return false; }
+int windowLevel (void*) { return 0; }
+bool hidesWhenAppInactive (void*) { return false; }
 }

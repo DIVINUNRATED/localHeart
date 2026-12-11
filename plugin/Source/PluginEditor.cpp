@@ -224,11 +224,13 @@ void LocalHeartEditor::setFullScreen (bool on)
         // L'écran où se trouve la fenêtre du plugin
         const auto* d = juce::Desktop::getInstance().getDisplays().getDisplayForRect (getScreenBounds());
         const auto area = d != nullptr ? d->totalArea : juce::Desktop::getInstance().getDisplays().getPrimaryDisplay()->totalArea;
+        // Les fenêtres de FL qui portent le plugin vont être vides (cadre noir) : on les cache, avant de créer
+        // la fenêtre plein écran (pour ne pas la prendre pour l'une d'elles)
+        if (auto* peer = getPeer()) hostWindowHidden = lh::host::hideWindow (peer->getNativeHandle());
         removeChildComponent (&root);
         fullWindow = std::make_unique<FullScreenWindow> (root, area);
         fullWindow->resized();
-        // La fenêtre du plugin dans FL passerait devant au moindre clic : on la rend invisible
-        if (auto* peer = getPeer()) hostWindowHidden = lh::host::hideWindow (peer->getNativeHandle());
+        if (auto* fp = fullWindow->getPeer()) lh::host::raiseFullScreenWindow (fp->getNativeHandle());
         root.grabKeyboardFocus();
     }
     else

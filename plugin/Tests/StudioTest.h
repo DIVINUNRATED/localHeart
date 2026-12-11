@@ -57,26 +57,36 @@ inline void fullScreen (LocalHeartEditor& ed, const std::function<void()>& pump)
     check (! ed.isFullScreen() && root.getParentComponent() == &ed, "F11 encore : retour");
 }
 
-// FL ferme la fenêtre du plugin pendant le plein écran. Comme le wrapper VST3 de JUCE : l'interface est
-// une vue posée dans la fenêtre de FL ; à la fermeture, cette vue est détruite AVANT l'interface
-// (avant, l'interface rendait sa visibilité à la fenêtre via cette vue détruite : FL plantait).
+// Les fenêtres de FL pendant le plein écran, reproduites comme sur Mac : une grande fenêtre principale,
+// une fenêtre-cadre flottante (barre « localHeart (Master) ») et, devant, une fenêtre intérieure flottante
+// où l'interface est posée comme une vue (wrapper VST3). Puis FL ferme le tout pendant le plein écran :
+// la vue est détruite AVANT l'interface (avant, l'interface rendait sa visibilité à la fenêtre via cette
+// vue détruite : FL plantait).
 inline void hostClosesWhileFullScreen (mixtest::Rig& r, const std::function<void()>& pump)
 {
-    auto openInHost = [&] (std::unique_ptr<juce::Component>& host, std::unique_ptr<juce::Component>& wrapper)
+    struct FlWindows { std::unique_ptr<juce::Component> main, frame, inner, view; LocalHeartEditor* ed = nullptr; };
+    auto open = [&] (FlWindows& fl)
     {
-        auto* ed = dynamic_cast<LocalHeartEditor*> (r.lh.createEditorIfNeeded());
-        host = std::make_unique<juce::Component>();          // la fenêtre de FL (barre de titre comprise)
-        host->setSize (ed->getWidth(), ed->getHeight() + 30);
-        host->addToDesktop (juce::ComponentPeer::windowHasTitleBar);
-        host->setVisible (true);
-        wrapper = std::make_unique<juce::Component>();       // la vue du plugin, posée dans la fenêtre de FL
-        wrapper->setBounds (0, 30, ed->getWidth(), ed->getHeight());
-        wrapper->addAndMakeVisible (ed);
-        wrapper->setVisible (true);
-        wrapper->addToDesktop (0, host->getPeer()->getNativeHandle());
+        fl.ed = dynamic_cast<LocalHeartEditor*> (r.lh.createEditorIfNeeded());
+        const int w = fl.ed->getWidth(), h = fl.ed->getHeight();
+        auto onDesktop = [] (std::unique_ptr<juce::Component>& c, juce::Rectangle<int> area, int flags)
+        {
+            c = std::make_unique<juce::Component>();
+            c->setBounds (area);
+            c->addToDesktop (flags);
+            c->setVisible (true);
+        };
+        onDesktop (fl.main, { 0, 40, w + 400, h + 300 }, juce::ComponentPeer::windowHasTitleBar);        // FL
+        onDesktop (fl.frame, { 100, 120, w + 14, h + 40 }, juce::ComponentPeer::windowHasTitleBar);     // cadre « localHeart (Master) »
+        onDesktop (fl.inner, { 107, 150, w, h }, 0);                                                     // fenêtre intérieure
+        fl.view = std::make_unique<juce::Component>();                                                   // la vue du plugin
+        fl.view->setBounds (0, 0, w, h);
+        fl.view->addAndMakeVisible (fl.ed);
+        fl.view->setVisible (true);
+        fl.view->addToDesktop (0, fl.inner->getPeer()->getNativeHandle());
         pump();
-        return ed;
     };
+    auto hidden = [] (std::unique_ptr<juce::Component>& c) { return lh::host::isHidden (c->getPeer()->getNativeHandle()); };
     auto closeEditor = [&] (LocalHeartEditor* ed)
     {
         r.lh.editorBeingDeleted (ed);
@@ -85,49 +95,51 @@ inline void hostClosesWhileFullScreen (mixtest::Rig& r, const std::function<void
 
     // Chaque étape dans son propre « autorelease pool », comme dans la boucle d'événements de FL :
     // ce qui est libéré l'est vraiment avant l'étape suivante
-    std::unique_ptr<juce::Component> host, wrapper;
-    LocalHeartEditor* ed = nullptr;
+    FlWindows fl;
     {
         JUCE_AUTORELEASEPOOL
         {
-            ed = openInHost (host, wrapper);
-            ed->setFullScreen (true);
+            open (fl);
+            fl.ed->setFullScreen (true);
             pump();
         }
     }
-    check (ed->isFullScreen(), "plein ecran depuis la fenetre de FL");
+    check (fl.ed->isFullScreen(), "plein ecran depuis la fenetre de FL");
    #if JUCE_MAC
-    check (lh::host::isHidden (host->getPeer()->getNativeHandle()), "plein ecran : la fenetre de FL, vide, est cachee (elle ne passe plus devant)");
+    check (hidden (fl.inner) && hidden (fl.frame), "plein ecran : la fenetre-cadre de FL et sa fenetre interieure sont cachees (plus de carre noir)");
+    check (! hidden (fl.main), "plein ecran : la fenetre principale de FL n'est pas touchee");
+    auto* full = fl.ed->getRoot().getPeer();
+    check (full != nullptr && lh::host::windowLevel (full->getNativeHandle()) >= 3 && lh::host::hidesWhenAppInactive (full->getNativeHandle()),
+           "plein ecran : au-dessus des fenetres flottantes de FL (Browser...), s'efface quand on passe a une autre app");
    #endif
     {
         JUCE_AUTORELEASEPOOL
         {
-            wrapper->removeFromDesktop();                       // FL ferme : la vue du plugin disparaît...
-            host->removeFromDesktop();                          // ... et sa fenêtre
+            fl.view->removeFromDesktop();                       // FL ferme : la vue du plugin disparaît...
+            fl.inner->removeFromDesktop();                      // ... et ses fenêtres
+            fl.frame->removeFromDesktop();
         }
     }
     {
         JUCE_AUTORELEASEPOOL
         {
-            closeEditor (ed);                                   // ... puis l'interface est détruite
+            closeEditor (fl.ed);                                // ... puis l'interface est détruite
         }
     }
     pump();
     check (true, "FL ferme la fenetre du plugin en plein ecran : pas de plantage");
-    wrapper.reset();
-    host.reset();
+    fl = {};
 
-    // Sortie normale : la fenêtre de FL redevient visible
-    ed = openInHost (host, wrapper);
-    ed->setFullScreen (true);
+    // Sortie normale : les fenêtres de FL reviennent
+    open (fl);
+    fl.ed->setFullScreen (true);
     pump();
-    ed->setFullScreen (false);
+    fl.ed->setFullScreen (false);
     pump();
-    check (! ed->isFullScreen() && ! lh::host::isHidden (host->getPeer()->getNativeHandle()), "sortie du plein ecran : la fenetre de FL revient");
-    wrapper->removeFromDesktop();
-    closeEditor (ed);
-    wrapper.reset();
-    host.reset();
+    check (! fl.ed->isFullScreen() && ! hidden (fl.inner) && ! hidden (fl.frame) && ! hidden (fl.main), "sortie du plein ecran : les fenetres de FL reviennent");
+    fl.view->removeFromDesktop();
+    closeEditor (fl.ed);
+    fl = {};
 }
 
 // Lien avec FL : le vrai script, chargé par un faux FL (Tests/fakefl.py), reçoit tempo, patterns et pas

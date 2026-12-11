@@ -1,4 +1,5 @@
 #pragma once
+#include "../Source/HostWindow.h"
 // Plein écran, lien avec FL, palette, sampler, mixer façon FL, audio.   lhtest --studio-test
 #include <iostream>
 #include <cstdlib>
@@ -54,6 +55,79 @@ inline void fullScreen (LocalHeartEditor& ed, const std::function<void()>& pump)
     ed.getRoot().keyPressed (juce::KeyPress (juce::KeyPress::F11Key));
     pump();
     check (! ed.isFullScreen() && root.getParentComponent() == &ed, "F11 encore : retour");
+}
+
+// FL ferme la fenêtre du plugin pendant le plein écran. Comme le wrapper VST3 de JUCE : l'interface est
+// une vue posée dans la fenêtre de FL ; à la fermeture, cette vue est détruite AVANT l'interface
+// (avant, l'interface rendait sa visibilité à la fenêtre via cette vue détruite : FL plantait).
+inline void hostClosesWhileFullScreen (mixtest::Rig& r, const std::function<void()>& pump)
+{
+    auto openInHost = [&] (std::unique_ptr<juce::Component>& host, std::unique_ptr<juce::Component>& wrapper)
+    {
+        auto* ed = dynamic_cast<LocalHeartEditor*> (r.lh.createEditorIfNeeded());
+        host = std::make_unique<juce::Component>();          // la fenêtre de FL (barre de titre comprise)
+        host->setSize (ed->getWidth(), ed->getHeight() + 30);
+        host->addToDesktop (juce::ComponentPeer::windowHasTitleBar);
+        host->setVisible (true);
+        wrapper = std::make_unique<juce::Component>();       // la vue du plugin, posée dans la fenêtre de FL
+        wrapper->setBounds (0, 30, ed->getWidth(), ed->getHeight());
+        wrapper->addAndMakeVisible (ed);
+        wrapper->setVisible (true);
+        wrapper->addToDesktop (0, host->getPeer()->getNativeHandle());
+        pump();
+        return ed;
+    };
+    auto closeEditor = [&] (LocalHeartEditor* ed)
+    {
+        r.lh.editorBeingDeleted (ed);
+        delete ed;
+    };
+
+    // Chaque étape dans son propre « autorelease pool », comme dans la boucle d'événements de FL :
+    // ce qui est libéré l'est vraiment avant l'étape suivante
+    std::unique_ptr<juce::Component> host, wrapper;
+    LocalHeartEditor* ed = nullptr;
+    {
+        JUCE_AUTORELEASEPOOL
+        {
+            ed = openInHost (host, wrapper);
+            ed->setFullScreen (true);
+            pump();
+        }
+    }
+    check (ed->isFullScreen(), "plein ecran depuis la fenetre de FL");
+   #if JUCE_MAC
+    check (lh::host::isHidden (host->getPeer()->getNativeHandle()), "plein ecran : la fenetre de FL, vide, est cachee (elle ne passe plus devant)");
+   #endif
+    {
+        JUCE_AUTORELEASEPOOL
+        {
+            wrapper->removeFromDesktop();                       // FL ferme : la vue du plugin disparaît...
+            host->removeFromDesktop();                          // ... et sa fenêtre
+        }
+    }
+    {
+        JUCE_AUTORELEASEPOOL
+        {
+            closeEditor (ed);                                   // ... puis l'interface est détruite
+        }
+    }
+    pump();
+    check (true, "FL ferme la fenetre du plugin en plein ecran : pas de plantage");
+    wrapper.reset();
+    host.reset();
+
+    // Sortie normale : la fenêtre de FL redevient visible
+    ed = openInHost (host, wrapper);
+    ed->setFullScreen (true);
+    pump();
+    ed->setFullScreen (false);
+    pump();
+    check (! ed->isFullScreen() && ! lh::host::isHidden (host->getPeer()->getNativeHandle()), "sortie du plein ecran : la fenetre de FL revient");
+    wrapper->removeFromDesktop();
+    closeEditor (ed);
+    wrapper.reset();
+    host.reset();
 }
 
 // Lien avec FL : le vrai script, chargé par un faux FL (Tests/fakefl.py), reçoit tempo, patterns et pas
@@ -515,6 +589,11 @@ inline int run (const std::function<void()>& pumpOnce)
 {
     auto pump = [&] { for (int i = 0; i < 12; ++i) pumpOnce(); };
     auto r = std::make_unique<mixtest::Rig>();
+    if (juce::SystemStats::getEnvironmentVariable ("LH_ONLY_HOSTCLOSE", {}).isNotEmpty())   // mise au point
+    {
+        hostClosesWhileFullScreen (*r, pump);
+        return failures == 0 ? 0 : 1;
+    }
     auto& p = r->lh;
     std::unique_ptr<juce::AudioProcessorEditor> edp (p.createEditorIfNeeded());
     auto* ed = dynamic_cast<LocalHeartEditor*> (edp.get());
@@ -554,7 +633,11 @@ inline int run (const std::function<void()>& pumpOnce)
         }
     }
 
+    p.editorBeingDeleted (edp.get());
     edp.reset();
+    pump();
+    std::cout << "--- FL ferme la fenetre en plein ecran" << std::endl;
+    hostClosesWhileFullScreen (*r, pump);
     r.reset();
     std::cout << "STUDIO : " << failures << " echec(s)" << std::endl;
     return failures == 0 ? 0 : 1;

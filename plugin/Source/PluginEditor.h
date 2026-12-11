@@ -69,7 +69,7 @@ public:
     // Plein écran : le contenu passe dans sa propre fenêtre, qui couvre tout l'écran
     void setFullScreen (bool);
     bool isFullScreen() const          { return fullWindow != nullptr; }
-    void* hostWindowHidden = nullptr;      // vue native du plugin dont la fenêtre FL est cachée pendant le plein écran
+    void* hostWindowHidden = nullptr;      // fenêtre FL du plugin, cachée (et gardée en vie) pendant le plein écran
     EditorRoot& getRoot()              { return root; }
     bool handleKey (const juce::KeyPress&);
 

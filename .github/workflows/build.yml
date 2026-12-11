@@ -84,7 +84,8 @@ jobs:
         run: |
           LHT=build/lhtest_artefacts/Release/lhtest
           if [ -f "$LHT.exe" ]; then LHT="$LHT.exe"; fi
-          LOCALHEART_SERVER=ws://127.0.0.1:1 "$LHT" --studio-test
+          # NSZombieEnabled (Mac) : un message envoyé à un objet déjà libéré plante tout de suite au lieu de passer par chance
+          NSZombieEnabled=YES LOCALHEART_SERVER=ws://127.0.0.1:1 "$LHT" --studio-test
 
       - name: Test (presets .fst de FL, inserts du mixer, tempo partagé)
         shell: bash

@@ -3,21 +3,34 @@
 
 namespace lh::host
 {
-void setWindowHidden (void* nativeView, bool hidden)
+void* hideWindow (void* nativeView)
 {
     auto* view = (NSView*) nativeView;
-    if (view == nil) return;
+    if (view == nil) return nullptr;
     NSWindow* w = [view window];
-    if (w == nil) return;
-    if (hidden)
-    {
-        // Jamais la fenêtre principale de FL (plugin ancré dans FL) : seulement la petite fenêtre du plugin
-        if (w == [NSApp mainWindow] && [w parentWindow] == nil && ! [w isKindOfClass: [NSPanel class]]) return;
-        const NSRect f = [w frame];
-        const NSRect s = [[w screen] frame];
-        if (f.size.width * f.size.height > 0.8 * s.size.width * s.size.height) return;
-    }
-    [w setAlphaValue: hidden ? 0.0 : 1.0];
-    [w setIgnoresMouseEvents: hidden ? YES : NO];
+    if (w == nil) return nullptr;
+    // Seulement la fenêtre du plugin (l'interface + la barre de titre de FL), jamais la fenêtre
+    // principale de FL quand le plugin y est ancré : elle est bien plus grande que l'interface
+    const NSRect f = [w frame], v = [view frame];
+    if (f.size.width > v.size.width + 160.0 || f.size.height > v.size.height + 200.0) return nullptr;
+    [w retain];                         // FL peut fermer et libérer la fenêtre pendant le plein écran
+    [w setAlphaValue: 0.0];
+    [w setIgnoresMouseEvents: YES];
+    return (void*) w;
+}
+
+void showWindow (void* handle)
+{
+    if (handle == nullptr) return;
+    auto* w = (NSWindow*) handle;
+    [w setIgnoresMouseEvents: NO];
+    [w setAlphaValue: 1.0];
+    [w release];
+}
+
+bool isHidden (void* nativeView)
+{
+    auto* view = (NSView*) nativeView;
+    return view != nil && [view window] != nil && [[view window] alphaValue] < 0.01;
 }
 }

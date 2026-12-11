@@ -228,12 +228,12 @@ void LocalHeartEditor::setFullScreen (bool on)
         fullWindow = std::make_unique<FullScreenWindow> (root, area);
         fullWindow->resized();
         // La fenêtre du plugin dans FL passerait devant au moindre clic : on la rend invisible
-        if (auto* peer = getPeer()) { hostWindowHidden = peer->getNativeHandle(); lh::host::setWindowHidden (hostWindowHidden, true); }
+        if (auto* peer = getPeer()) hostWindowHidden = lh::host::hideWindow (peer->getNativeHandle());
         root.grabKeyboardFocus();
     }
     else
     {
-        if (hostWindowHidden != nullptr) { lh::host::setWindowHidden (hostWindowHidden, false); hostWindowHidden = nullptr; }
+        lh::host::showWindow (std::exchange (hostWindowHidden, nullptr));
         fullWindow.reset();                       // rend le contenu
         addAndMakeVisible (root);
         root.setBounds (getLocalBounds());

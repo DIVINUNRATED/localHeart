@@ -12,10 +12,12 @@ void* hideWindow (void* nativeView)
 
     // Une fenêtre « du plugin » : elle contient l'interface et n'est guère plus grande
     // (la barre de titre de FL en plus) ; la fenêtre principale de FL, bien plus grande, n'en est pas une
+    // (au moins 90 % de l'interface dessus : un cadre légèrement décalé par le système compte aussi)
     auto isPluginWindow = [&] (NSWindow* w)
     {
         const NSRect f = [w frame];
-        return NSContainsRect (NSInsetRect (f, -2.0, -2.0), vs)
+        const NSRect common = NSIntersectionRect (f, vs);
+        return common.size.width * common.size.height >= 0.9 * vs.size.width * vs.size.height
             && f.size.width <= vs.size.width + 160.0 && f.size.height <= vs.size.height + 200.0;
     };
     NSMutableArray* found = [NSMutableArray array];

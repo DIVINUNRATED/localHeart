@@ -68,6 +68,8 @@ inline void hostClosesWhileFullScreen (mixtest::Rig& r, const std::function<void
     auto open = [&] (FlWindows& fl)
     {
         fl.ed = dynamic_cast<LocalHeartEditor*> (r.lh.createEditorIfNeeded());
+        fl.ed->setResizeLimits (400, 300, 3200, 2000);          // tout doit tenir sur un petit écran (CI : 1024 x 768)
+        fl.ed->setSize (640, 400);
         const int w = fl.ed->getWidth(), h = fl.ed->getHeight();
         auto onDesktop = [] (std::unique_ptr<juce::Component>& c, juce::Rectangle<int> area, int flags)
         {
@@ -76,9 +78,9 @@ inline void hostClosesWhileFullScreen (mixtest::Rig& r, const std::function<void
             c->addToDesktop (flags);
             c->setVisible (true);
         };
-        onDesktop (fl.main, { 0, 40, w + 400, h + 300 }, juce::ComponentPeer::windowHasTitleBar);        // FL
-        onDesktop (fl.frame, { 100, 120, w + 14, h + 40 }, juce::ComponentPeer::windowHasTitleBar);     // cadre « localHeart (Master) »
-        onDesktop (fl.inner, { 107, 150, w, h }, 0);                                                     // fenêtre intérieure
+        onDesktop (fl.main, { 0, 40, w + 300, h + 250 }, juce::ComponentPeer::windowHasTitleBar);        // FL
+        onDesktop (fl.frame, { 60, 100, w + 14, h + 40 }, juce::ComponentPeer::windowHasTitleBar);      // cadre « localHeart (Master) »
+        onDesktop (fl.inner, { 67, 128, w, h }, 0);                                                      // fenêtre intérieure
         fl.view = std::make_unique<juce::Component>();                                                   // la vue du plugin
         fl.view->setBounds (0, 0, w, h);
         fl.view->addAndMakeVisible (fl.ed);

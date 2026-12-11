@@ -60,18 +60,29 @@ namespace
         return juce::var (o);
     }
 
+    /** Le LH Sampler applique lui-même le pitch du channel (en continu, « Ajouter à la note », « Pitch du channel ») */
+    bool pitchedBySampler (const Track& t)
+    {
+        for (auto& sl : t.slots)
+            if (sl.isInstrument() && sl.plugin.getProperty ("file", juce::var()).toString() == "lh:sampler") return true;
+        return false;
+    }
+
     // Notes à jouer, posées sur la timeline. Avec une zone de boucle, on garde ce qui tombe dedans.
-    std::shared_ptr<NoteSnapshot> makeSnapshot (const Session& s, const Track& t, const PlayWhat& what, bool region, double rs, double rLen)
+    std::shared_ptr<NoteSnapshot> makeSnapshot (const Session& s, const Track& t, const PlayWhat& what, bool region, double rs, double rLen,
+                                                bool samplerKnowsTrack = true)
     {
         auto snap = std::make_shared<NoteSnapshot>();
+        // (un sampler qui ne connaît pas la piste — rendu pour un autre — reçoit des notes déjà transposées)
+        const float transpose = samplerKnowsTrack && pitchedBySampler (t) ? 0.0f : t.chPitch;
         snap->notes.reserve (t.notes.size());
         const double L = what.song ? s.songLength() : s.patternLength (what.pat);
         snap->loopBeats = region ? rLen : L;
         auto add = [&] (const Note& n, double start, double len)
         {
-            if (! region) { addSeqNote (*snap, n, start, len, t.chPitch); return; }
+            if (! region) { addSeqNote (*snap, n, start, len, transpose); return; }
             const double a = juce::jmax (start, rs), e = juce::jmin (start + len, rs + rLen);
-            if (e > a + 1.0e-6) addSeqNote (*snap, n, a - rs, e - a, t.chPitch);
+            if (e > a + 1.0e-6) addSeqNote (*snap, n, a - rs, e - a, transpose);
         };
         if (what.song)
         {
@@ -806,7 +817,7 @@ void TrackEngine::play (const Event& e)
 
 void TrackEngine::playHit (int pitch, int velocity, float pan, float fine, float rel, double delayMs)
 {
-    const int sounding = juce::jlimit (0, 127, pitch + (int) std::round (track().chPitch));   // même note qu'à la lecture
+    const int sounding = juce::jlimit (0, 127, pitch + (pitchedBySampler (track()) ? 0 : (int) std::round (track().chPitch)));   // même note qu'à la lecture
     play ({ true, sounding, juce::jlimit (1, 127, velocity), pan, fine, delayMs });
     play ({ false, sounding, juce::jlimit (1, 126, juce::roundToInt (rel * 127.0f)), 0.0f, 0.0f, delayMs + hitMs });
 }
@@ -1002,7 +1013,7 @@ void TrackEngine::startPendingRender()
     dbg ("rendu : " + juce::String ((int) specs.size()) + " plugin(s)");
     const bool useBuiltin = ! base.hasInstrument();
     if (specs.empty() && ! useBuiltin) return;
-    const NoteSnapshot notes = *makeSnapshot (session, base, playWhatFrom (req.play, session), false, 0.0, 4.0);
+    const NoteSnapshot notes = *makeSnapshot (session, base, playWhatFrom (req.play, session), false, 0.0, 4.0, false);
 
     renderer.start (req, specs, notes, useBuiltin, base.patch, [this] (const LoopRenderer::Request& r, juce::AudioBuffer<float>& audio,
                                                double loopBeats, const juce::String& error)

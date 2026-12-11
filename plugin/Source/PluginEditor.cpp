@@ -1,4 +1,5 @@
 #include "PluginEditor.h"
+#include "HostWindow.h"
 #include "Icons.h"
 #include "MidiImport.h"
 #include "DragTypes.h"
@@ -202,7 +203,14 @@ namespace
                 juce::Desktop::getInstance().setKioskModeComponent (nullptr, false);
             removeChildComponent (&inner);
         }
-        void resized() override { inner.setBounds (getLocalBounds()); }
+        void resized() override
+        {
+            // Mac à encoche : la bande de la caméra reste noire, l'interface commence en dessous
+            int top = 0;
+            if (auto* d = juce::Desktop::getInstance().getDisplays().getDisplayForRect (getScreenBounds()))
+                top = juce::jlimit (0, 80, d->safeAreaInsets.getTop());
+            inner.setBounds (getLocalBounds().withTrimmedTop (top));
+        }
         void paint (juce::Graphics& g) override { g.fillAll (juce::Colours::black); }
         juce::Component& inner;
     };
@@ -218,10 +226,14 @@ void LocalHeartEditor::setFullScreen (bool on)
         const auto area = d != nullptr ? d->totalArea : juce::Desktop::getInstance().getDisplays().getPrimaryDisplay()->totalArea;
         removeChildComponent (&root);
         fullWindow = std::make_unique<FullScreenWindow> (root, area);
+        fullWindow->resized();
+        // La fenêtre du plugin dans FL passerait devant au moindre clic : on la rend invisible
+        if (auto* peer = getPeer()) { hostWindowHidden = peer->getNativeHandle(); lh::host::setWindowHidden (hostWindowHidden, true); }
         root.grabKeyboardFocus();
     }
     else
     {
+        if (hostWindowHidden != nullptr) { lh::host::setWindowHidden (hostWindowHidden, false); hostWindowHidden = nullptr; }
         fullWindow.reset();                       // rend le contenu
         addAndMakeVisible (root);
         root.setBounds (getLocalBounds());
@@ -299,14 +311,15 @@ void LocalHeartEditor::paint (juce::Graphics& g)
     {
         g.setColour (text);
         g.setFont (caps (15.0f));
-        g.drawFittedText (u8 ("localHeart est en plein écran.\nÉchap ou F11 pour revenir ici (clic ici aussi)."), getLocalBounds().reduced (20),
+        g.drawFittedText (u8 ("localHeart est en plein écran.\nÉchap ou F11 pour en sortir."), getLocalBounds().reduced (20),
                           juce::Justification::centred, 3);
     }
 }
 
 void LocalHeartEditor::mouseDown (const juce::MouseEvent&)
 {
-    if (isFullScreen()) setFullScreen (false);
+    // Un clic ici ne quitte pas le plein écran : il le remet devant
+    if (isFullScreen()) fullWindow->toFront (true);
 }
 
 void LocalHeartEditor::paintOverChildren (juce::Graphics&) {}

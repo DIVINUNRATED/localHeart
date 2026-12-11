@@ -3,44 +3,61 @@
 #include "Theme.h"
 
 //==============================================================================
-// Logo « ailes » : cliquable, les ailes battent quand la souris passe dessus
+// Logo localHeart : deux ailes dessinées plume par plume autour d'un cœur qui bat.
+// Au repos les ailes respirent doucement ; au survol elles battent, chaque plume
+// suivant le mouvement avec un léger retard ; un clic donne un grand battement.
 class WingsButton : public juce::Component, public juce::SettableTooltipClient, private juce::Timer
 {
 public:
     WingsButton();
-    void setTint (juce::Colour);              // version phosphore (page Sound Design)
+    /** ink : couleur du trait ; background : fond sur lequel le logo est posé ; phosphor : halo d'écran */
+    void setTint (juce::Colour ink, juce::Colour background, bool phosphor = false);
     void paint (juce::Graphics&) override;
     void mouseEnter (const juce::MouseEvent&) override;
     void mouseExit (const juce::MouseEvent&) override;
+    void mouseDown (const juce::MouseEvent&) override;
     void mouseUp (const juce::MouseEvent&) override;
     std::function<void()> onClick;
+
+    /** Fait avancer l'animation de 'seconds' (le minuteur l'appelle ; les tests aussi). */
+    void step (double seconds);
+    float getLift() const;                      // angle actuel des ailes (radians, > 0 = levées)
+    float getEnergy() const { return juce::jmax (energy, burst); }
+    juce::Rectangle<float> getDrawnBounds() const;   // zone réellement dessinée (ailes + cœur)
 private:
     void timerCallback() override;
-    juce::Image wings;
-    float t = 0.0f, amount = 0.0f;
-    bool hover = false;
-    juce::Colour glow { juce::Colours::white };
+    juce::Colour ink { juce::Colours::white }, bg { juce::Colours::black };
+    bool phosphor = false, hover = false, pressed = false;
+    double phase = 0.0, clock = 0.0, lastTick = 0.0;
+    float energy = 0.0f, burst = 0.0f;
 };
 
 //==============================================================================
-// Gros bouton rond ambré du boîtier (façon Pip-Boy), étiquette gravée au-dessus
+// Bouton-poussoir lumineux du boîtier : écrou, bague métal, lentille ambrée dépolie
 class AmberButton : public juce::Button
 {
 public:
     AmberButton (const juce::String& label, const juce::String& tooltip);
     void paintButton (juce::Graphics&, bool over, bool down) override;
-    bool lit = true;          // éteint = bouton « off » (ex. synthé coupé)
+    bool lit = true;          // éteint = lentille sombre (ex. synthé coupé)
+private:
+    juce::Image grain;        // grain de la lentille dépolie (refait si la taille change)
 };
 
 //==============================================================================
-// Cadran à aiguille : niveau de sortie du synthé
-class OutputGauge : public juce::Component
+// Vumètre à aiguille rétroéclairé : niveau de sortie du synthé, voyant rouge de crête
+class OutputGauge : public juce::Component, public juce::SettableTooltipClient
 {
 public:
+    OutputGauge();
     void paint (juce::Graphics&) override;
     void setLevel (float);
+    float getNeedle() const { return shown; }
+    bool isPeakLit() const;
 private:
     float level = 0.0f, shown = 0.0f;
+    double peakUntil = 0.0;
+    bool ledShown = false;
 };
 
 //==============================================================================
@@ -106,6 +123,10 @@ class SoundDesignPage : public juce::Component, private juce::Timer, private juc
 {
 public:
     explicit SoundDesignPage (LocalHeartProcessor&);
+    // pour les tests
+    WingsButton& getWings() { return wings; }
+    OutputGauge& getGauge() { return gauge; }
+    juce::Rectangle<int> getGrilleArea() const { return grilleArea; }
     ~SoundDesignPage() override;
     void paint (juce::Graphics&) override;
     void paintOverChildren (juce::Graphics&) override;
@@ -127,7 +148,7 @@ private:
     WingsButton wings;
     OutputGauge gauge;
     AmberButton addBtn, presetBtn, defaultBtn, clearBtn, activeBtn, backBtn;
-    juce::Rectangle<int> screen, headerArea, footerArea, buttonBar;
+    juce::Rectangle<int> screen, headerArea, footerArea, buttonBar, grilleArea;
     juce::Image casing;
     bool remoteDirty = false;
 };

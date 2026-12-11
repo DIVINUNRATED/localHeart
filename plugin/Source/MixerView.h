@@ -9,6 +9,7 @@
 
 class MixerView : public juce::Component,
                   public juce::DragAndDropTarget,
+                  public juce::FileDragAndDropTarget,
                   public juce::TooltipClient,
                   private juce::ChangeListener,
                   private juce::Timer,
@@ -73,6 +74,15 @@ public:
     bool addEffectToSelected (const juce::PluginDescription&);
     /** Preset (.lhfx…) : sur l'effet visé, sinon sur l'effet du même nom de l'insert choisi, sinon dans un emplacement libre */
     bool applyPresetFile (const juce::File&, int pos = -1);
+    /** Preset de FL (.fst) : le plugin (ou toute la chaîne d'un preset de mixer) avec son réglage.
+        pos >= 0 : à partir de cet emplacement ; sinon dans les emplacements libres. Renvoie le nombre d'effets chargés. */
+    int applyFst (const juce::File&, int pos = -1, bool quiet = false);
+
+    // Fichiers glissés depuis le Finder / l'Explorateur (presets .fst de FL, .fxp, .vstpreset…)
+    bool isInterestedInFileDrag (const juce::StringArray&) override;
+    void fileDragMove (const juce::StringArray&, int x, int y) override;
+    void fileDragExit (const juce::StringArray&) override;
+    void filesDropped (const juce::StringArray&, int x, int y) override;
 
     /** Menus (utilisés aussi par les tests) */
     void showSlotMenu (int pos);

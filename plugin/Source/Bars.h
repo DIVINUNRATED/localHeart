@@ -49,6 +49,10 @@ private:
     juce::Point<int> hover { -1, -1 };
     juce::String lastCounter, lastSig;
     bool showTime = false;
+    // Tempo changé ici alors que FL ne le suit pas : on dit une fois comment activer le lien
+    bool flHintShown = false, lastFlAlive = false;
+    std::unique_ptr<juce::BubbleMessageComponent> flHint;
+    void showFlHint();
 };
 
 //==============================================================================

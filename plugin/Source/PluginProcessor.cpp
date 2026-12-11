@@ -174,7 +174,7 @@ void LocalHeartProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::
         {
             playing = pos->getIsPlaying();
             if (auto p = pos->getPpqPosition()) ppq = *p;
-            if (auto b = pos->getBpm()) bpm = *b;
+            if (auto b = pos->getBpm()) { bpm = *b; hostBpmKnown = true; }
         }
     hostBpm = bpm;
 
@@ -209,7 +209,7 @@ void LocalHeartProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::
     if (! playing && internalPlaying)
     {
         const double sb = session->getSharedBpm();
-        bpm = sb > 0.0 ? sb : hostBpm;
+        bpm = sb > 0.0 ? sb : hostBpm.load();
         playing = true;
         ppq = internalPos;
         internalPos += n * bpm / (60.0 * currentSampleRate);
@@ -414,7 +414,7 @@ double LocalHeartProcessor::displayBeatOf (double ppq) const
 double LocalHeartProcessor::getTempo() const
 {
     const double sb = session->getSharedBpm();
-    return sb > 0.0 ? sb : (isHostPlaying() ? bpmNow.load() : hostBpm);
+    return sb > 0.0 ? sb : (isHostPlaying() ? bpmNow.load() : hostBpm.load());
 }
 
 void LocalHeartProcessor::play()
@@ -909,6 +909,21 @@ void LocalHeartProcessor::timerCallback()
         for (auto& e : engines) e->trackChanged ({ lh::ChangeKind::song });
     }
     takeRecorded();
+
+    // Tempo changé dans FL (champ tempo de FL) : localHeart le prend, et la room avec.
+    // Le sens inverse (tempo changé dans localHeart -> FL) passe par le script FL (FlBridge).
+    if (session->isMainInstance (this) && hostBpmKnown.load() && lh::FlBridge::option ("flTempo"))
+    {
+        const double hb = hostBpm.load();
+        if (lastHostBpm <= 0.0) lastHostBpm = hb;
+        else if (std::abs (hb - lastHostBpm) > 1.0e-3)
+        {
+            lastHostBpm = hb;
+            // FL vient d'appliquer un tempo que localHeart lui a demandé : ce n'est pas un réglage de l'utilisateur
+            if (! flBridge->sentRecently (hb) && std::abs (hb - getTempo()) > 1.0e-3 && hb >= 20.0 && hb <= 999.0)
+                session->setSharedBpm (hb);
+        }
+    }
 
     // Le salon n'a pas encore de tempo : on lui donne celui de notre FL
     if (session->getStatus() == lh::Session::Status::online && session->getSharedBpm() <= 0.0 && bpmNow.load() > 0.0)

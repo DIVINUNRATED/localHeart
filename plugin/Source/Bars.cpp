@@ -1,5 +1,6 @@
 #include "Bars.h"
 #include "Icons.h"
+#include "FlBridge.h"
 
 using namespace theme;
 using namespace icons;
@@ -32,12 +33,49 @@ void TopBar::applyBpm()
 {
     const double v = bpmEdit.getText().getDoubleValue();
     auto& s = proc.getSession();
-    if (v >= 20.0 && v <= 999.0 && std::abs (v - proc.getTempo()) > 1.0e-3) s.setSharedBpm (v);
+    if (v >= 20.0 && v <= 999.0 && std::abs (v - proc.getTempo()) > 1.0e-3)
+    {
+        s.setSharedBpm (v);
+        const auto st = proc.getFlBridge().getStatus();
+        if (lh::FlBridge::option ("flTempo") && st.flFound && ! st.alive && ! flHintShown)
+            showFlHint();
+    }
     refresh();
+}
+
+void TopBar::showFlHint()
+{
+    auto* top = getTopLevelComponent();
+    if (top == nullptr || ! isShowing()) return;
+    flHintShown = true;
+    flHint = std::make_unique<juce::BubbleMessageComponent> (400);
+    top->addChildComponent (*flHint);
+    juce::AttributedString t;
+    t.setJustification (juce::Justification::centredLeft);
+   #if JUCE_WINDOWS
+    t.append (u8 ("FL ne suit pas encore ce tempo.\nDans loopMIDI : un port nommé « localHeart ».\nPuis dans FL : Options > Réglages MIDI, entrée « localHeart »,\ntype « localHeart (user) », Enable.\nEnsuite le tempo se règle des deux côtés."),
+              juce::FontOptions (14.0f), juce::Colours::white);
+   #else
+    t.append (u8 ("FL ne suit pas encore ce tempo.\nDans FL : Options > Réglages MIDI, entrée « localHeart »,\ntype « localHeart (user) », puis Enable.\nEnsuite le tempo se règle des deux côtés."),
+              juce::FontOptions (14.0f), juce::Colours::white);
+   #endif
+    flHint->setColour (juce::BubbleComponent::backgroundColourId, juce::Colour (0xf0201830));
+    flHint->setColour (juce::BubbleComponent::outlineColourId, theme::accent());
+    flHint->showAt (&bpmEdit, t, 9000, true, false);
 }
 
 void TopBar::refresh()
 {
+    {
+        const auto st = proc.getFlBridge().getStatus();
+        if (st.alive != lastFlAlive || bpmEdit.getTooltip().isEmpty())
+        {
+            lastFlAlive = st.alive;
+            bpmEdit.setTooltip (u8 ("Tempo commun de la room (Entrée pour l'envoyer) · molette pour l'ajuster\n")
+                                + (st.alive ? u8 ("FL suit ce tempo, et un tempo changé dans FL arrive ici.")
+                                            : u8 ("Un tempo changé dans FL arrive ici. Pour que FL suive celui-ci : active le script « localHeart » dans FL (Options > Réglages MIDI).")));
+        }
+    }
     if (! bpmEdit.hasKeyboardFocus (true))
     {
         const double b = proc.getTempo();

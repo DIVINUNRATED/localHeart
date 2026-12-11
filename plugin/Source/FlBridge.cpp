@@ -195,6 +195,12 @@ void FlBridge::timerCallback()
         lastBody = body;
         ++seq;
         lastSentBpm = proc.getTempo();
+        {
+            const auto now = juce::Time::getMillisecondCounter();
+            sentTempos.erase (std::remove_if (sentTempos.begin(), sentTempos.end(),
+                                              [now] (const auto& e) { return now - e.second > 8000; }), sentTempos.end());
+            sentTempos.push_back ({ lastSentBpm, now });
+        }
         v.getDynamicObject()->setProperty ("seq", seq);
         const auto dir = folder();
         const auto tmp = dir.getChildFile ("to-fl.tmp");
@@ -242,6 +248,14 @@ FlBridge::Status FlBridge::getStatus() const
 {
     const juce::ScopedLock sl (lock);
     return status;
+}
+
+bool FlBridge::sentRecently (double bpm) const
+{
+    const auto now = juce::Time::getMillisecondCounter();
+    for (auto& e : sentTempos)
+        if (now - e.second < 8000 && std::abs (e.first - bpm) < 1.0e-3) return true;
+    return false;
 }
 
 bool FlBridge::isLinked (const juce::String& track) const

@@ -76,7 +76,7 @@ InstrumentPanel::InstrumentPanel (LocalHeartProcessor& p) : proc (p)
     scanLbl.setMinimumHorizontalScale (0.6f);
     addAndMakeVisible (scanLbl);
 
-    wingsBtn.setTint (text);
+    wingsBtn.setTint (text, panel);
     wingsBtn.setTooltip (u8 ("Sound Design : construire son propre son (synthé modulaire)"));
     wingsBtn.onClick = [this] { if (onOpenSoundDesign) onOpenSoundDesign(); };
     addAndMakeVisible (wingsBtn);
@@ -90,7 +90,7 @@ void InstrumentPanel::restyle()
     fxTitle.setColour (juce::Label::textColourId, text);
     scanLbl.setColour (juce::Label::textColourId, dim);
     for (auto& r : rows) r.label.setColour (juce::Label::textColourId, dim);
-    wingsBtn.setTint (text);
+    wingsBtn.setTint (text, panel);
     refresh();
     repaint();
 }

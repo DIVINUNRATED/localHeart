@@ -260,7 +260,10 @@ private:
     double lastPlayLength = -1.0;            // longueur du pattern / du morceau : toutes les pistes bouclent dessus
     juce::File projectFile;
     bool internalPlaying = false;
-    double internalPos = 0.0, hostBpm = 120.0;
+    double internalPos = 0.0;
+    std::atomic<double> hostBpm { 120.0 };      // tempo de FL (donné même à l'arrêt)
+    std::atomic<bool> hostBpmKnown { false };
+    double lastHostBpm = 0.0;                    // pour voir quand on change le tempo dans FL
     struct Click { int left = 0; double phase = 0.0, freq = 1000.0; float amp = 0.0f; } click;
     juce::int64 lastClickBeat = -1;
     void renderMetronome (juce::AudioBuffer<float>&, int n, double ppq, double bpm);

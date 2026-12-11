@@ -1,4 +1,5 @@
 #include "MixerView.h"
+#include "FstPreset.h"
 #include "ColourPalette.h"
 #include "Icons.h"
 #include "DragTypes.h"
@@ -592,9 +593,23 @@ void MixerView::paintStrip (juce::Graphics& g, int idx, juce::Rectangle<int> r, 
         juce::Graphics::ScopedSaveState ss (g);
         g.addTransform (juce::AffineTransform::rotation (-juce::MathConstants<float>::halfPi, nr.getCentreX(), nr.getCentreY()));
         const auto tr = juce::Rectangle<float> (nr.getHeight() - 6.0f, nr.getWidth()).withCentre (nr.getCentre());
-        g.setColour (sel ? ivory : (empty ? faint : text));
+        // Première tranche vide : le bouton « + » pour ajouter un insert (les suivantes au survol)
+        const bool addHere = empty && (number == (int) session.insertOrder().size() || over);
+        g.setColour (sel ? ivory : (addHere ? (over ? text : dim) : (empty ? faint : text)));
         g.setFont (caps (12.0f));
-        g.drawFittedText (x.name, tr.toNearestInt(), juce::Justification::centred, 1, 0.7f);
+        if (! addHere) g.drawFittedText (x.name, tr.toNearestInt(), juce::Justification::centred, 1, 0.7f);
+    }
+    if (empty && (number == (int) session.insertOrder().size() || over))
+    {
+        // Gros « + » rond au-dessus du nom
+        const auto c = l.name.toFloat().getCentre();
+        const auto disc = juce::Rectangle<float> (26.0f, 26.0f).withCentre (c);
+        g.setColour (recessCol);
+        g.fillEllipse (disc);
+        g.setColour (over ? text : dim);
+        g.drawEllipse (disc, 1.5f);
+        g.fillRoundedRectangle (juce::Rectangle<float> (13.0f, 2.4f).withCentre (c), 1.0f);
+        g.fillRoundedRectangle (juce::Rectangle<float> (2.4f, 13.0f).withCentre (c), 1.0f);
     }
 
     // Pan, séparation stéréo
@@ -1433,7 +1448,7 @@ juce::String MixerView::getTooltip()
             return u8 ("Clic : envoyer « ") + src->name + u8 (" » vers « ") + in->name + u8 (" ». Clic droit : en sidechain");
         }
         case Zone::routeLevel: return u8 ("Niveau de l'envoi (glisser ; double-clic : 0 dB)");
-        case Zone::add:        return u8 ("Insert pas encore utilisé : clic pour le créer");
+        case Zone::add:        return u8 ("Ajouter un insert (clic)");
         case Zone::slotLed:    return u8 ("Allumé = l'effet agit. Clic : le contourner");
         case Zone::slotWet:    return u8 ("Mélange wet / dry (glisser ; double-clic : 100 %)");
         case Zone::slotName:
@@ -1712,7 +1727,7 @@ void MixerView::loadPreset (int idx, int slot)
 bool MixerView::isInterestedInDragSource (const SourceDetails& d)
 {
     juce::PluginDescription desc;
-    if (lh::dnd::fileOf (d.description).hasFileExtension ("lhfx;fxp;vstpreset;aupreset")) return true;
+    if (lh::dnd::fileOf (d.description).hasFileExtension ("lhfx;fxp;vstpreset;aupreset;fst")) return true;
     return lh::dnd::pluginOf (d.description, proc.getLibrary(), desc) && ! desc.isInstrument;
 }
 
@@ -1723,6 +1738,7 @@ bool MixerView::addEffectToSelected (const juce::PluginDescription& desc)
 
 bool MixerView::applyPresetFile (const juce::File& f, int pos)
 {
+    if (f.hasFileExtension ("fst")) return applyFst (f, pos) > 0;
     auto* in = session.findInsert (selected);
     if (in == nullptr || ! f.existsAsFile()) return false;
     juce::var plugin;
@@ -1760,6 +1776,101 @@ bool MixerView::applyPresetFile (const juce::File& f, int pos)
     mixer.pushState (selected, slot);
     repaint();
     return true;
+}
+
+int MixerView::applyFst (const juce::File& f, int pos, bool quiet)
+{
+    if (session.findInsert (selected) == nullptr) return 0;
+    const auto plugins = lh::fst::read (f);
+    if (plugins.empty())
+    {
+        if (! quiet)
+            juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon, "Preset FL",
+                                                    u8 ("Ce fichier .fst ne contient aucun effet (preset de mixer ou d'effet de FL attendu)."));
+        return 0;
+    }
+    juce::StringArray approx, missing;
+    int done = 0, next = pos;
+    proc.beginEdit();
+    for (auto& p : plugins)
+    {
+        lh::fst::Match m;
+        if (! lh::fst::resolve (p, proc.getLibrary(), m))
+        {
+            missing.add (p.title() + (p.isWrapper() ? u8 (" (pas installé ici)")
+                                                    : u8 (" (") + p.internalName + u8 (" : effet de FL sans équivalent dans localHeart)")));
+            continue;
+        }
+        if (m.desc.isInstrument) { missing.add (p.title() + u8 (" (instrument : glisse-le dans le channel rack)")); continue; }
+        auto* in = session.findInsert (selected);
+        int slot = -1;
+        if (next >= 0 && next < lh::kFxSlots) slot = in->chain[(size_t) next++];
+        else
+            for (int q = 0; q < lh::kFxSlots && slot < 0; ++q)
+                if (! in->fx[(size_t) in->chain[(size_t) q]].used) slot = in->chain[(size_t) q];
+        if (slot < 0) { missing.add (p.title() + u8 (" (plus d'emplacement libre)")); continue; }
+        juce::String err;
+        if (! proc.mixLoadFx (selected, slot, m.desc, err)) { missing.add (p.title() + (err.isNotEmpty() ? " (" + err + ")" : juce::String())); continue; }
+        if (! m.state.isEmpty())
+            if (auto* inst = mixer.instance (selected, slot))
+            {
+                inst->setStateInformation (m.state.getData(), (int) m.state.getSize());
+                mixer.pushState (selected, slot);
+            }
+        if (! m.exact) approx.add (p.title() + u8 (" → ") + m.desc.name);
+        ++done;
+    }
+    proc.endEdit();
+    repaint();
+    if (! quiet && (! approx.isEmpty() || ! missing.isEmpty()))
+    {
+        juce::String msg;
+        if (! approx.isEmpty())
+            msg << u8 ("Effets de FL remplacés par l'effet localHeart qui fait la même chose (réglages par défaut : ceux de FL ne se lisent que dans FL) :\n  ")
+                << approx.joinIntoString ("\n  ") << "\n\n";
+        if (! missing.isEmpty())
+            msg << u8 ("Pas chargés :\n  ") << missing.joinIntoString ("\n  ");
+        juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon, "Preset FL", msg.trim());
+    }
+    return done;
+}
+
+bool MixerView::isInterestedInFileDrag (const juce::StringArray& files)
+{
+    for (auto& f : files)
+        if (juce::File (f).hasFileExtension ("fst;lhfx;fxp;vstpreset;aupreset")) return true;
+    return false;
+}
+
+void MixerView::fileDragMove (const juce::StringArray&, int x, int y)
+{
+    dndPos = { x, y };
+    hover = hitTest (dndPos);
+    repaint();
+}
+
+void MixerView::fileDragExit (const juce::StringArray&)
+{
+    dndPos = { -1, -1 };
+    hover = {};
+    repaint();
+}
+
+void MixerView::filesDropped (const juce::StringArray& files, int x, int y)
+{
+    const auto h = hitTest ({ x, y });
+    if (h.idx >= 0) select (h.idx);
+    else if (h.zone == Zone::add || h.zone == Zone::addRoute) createUpTo (h.pos);
+    int pos = h.zone == Zone::slotName || h.zone == Zone::slotLed || h.zone == Zone::slotWet ? h.pos : -1;
+    for (auto& path : files)
+    {
+        const juce::File f (path);
+        if (f.hasFileExtension ("fst")) { const int n = applyFst (f, pos); if (pos >= 0) pos += n; }
+        else if (f.hasFileExtension ("lhfx;fxp;vstpreset;aupreset")) applyPresetFile (f, pos);
+    }
+    dndPos = { -1, -1 };
+    hover = {};
+    repaint();
 }
 
 void MixerView::itemDragMove (const SourceDetails& d)

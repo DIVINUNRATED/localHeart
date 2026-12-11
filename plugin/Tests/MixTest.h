@@ -18,13 +18,13 @@ inline void check (bool ok, const juce::String& what)
 
 struct Head final : juce::AudioPlayHead
 {
-    double ppq = 0.0;
+    double ppq = 0.0, bpm = 120.0;
     bool playing = true;
     juce::Optional<PositionInfo> getPosition() const override
     {
         PositionInfo p;
         p.setIsPlaying (playing);
-        p.setBpm (120.0);
+        p.setBpm (bpm);
         p.setPpqPosition (ppq);
         return p;
     }

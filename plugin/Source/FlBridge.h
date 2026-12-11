@@ -39,6 +39,8 @@ public:
     bool isLinked (const juce::String& track) const;
     /** Calcule et écrit tout de suite (tests, ou après une grosse modif) */
     void syncNow();
+    /** Ce tempo a-t-il été demandé à FL il y a peu ? (pour ne pas prendre l'écho de FL pour un réglage) */
+    bool sentRecently (double bpm) const;
     /** Ce que le plugin demande à FL (pour les tests) */
     juce::var wanted() const;
 
@@ -56,6 +58,7 @@ private:
     juce::String lastBody;
     int seq = 0;
     double lastSentBpm = 0.0;
+    std::vector<std::pair<double, juce::uint32>> sentTempos;   // tempos demandés à FL, et quand
     juce::int64 statusTime = 0;
     mutable juce::CriticalSection lock;
     Status status;

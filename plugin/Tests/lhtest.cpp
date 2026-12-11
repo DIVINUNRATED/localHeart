@@ -20,6 +20,8 @@
 #include "MixerTest.h"
 #include "BrowserTest.h"
 #include "StudioTest.h"
+#include "FstTest.h"
+#include "LookTest.h"
 
 #if JUCE_MAC
  #include <CoreFoundation/CoreFoundation.h>
@@ -186,6 +188,12 @@ int main (int argc, char** argv)
     // Plein écran, lien avec FL, palette, sampler, mixer façon FL, audio  (--studio-test)
     if (args.contains ("--studio-test"))
         return studiotest::run ([] { pumpMessages(); });
+    // Presets .fst de FL dans le mixer, « + » des inserts, tempo de FL  (--fst-test [--fst-file x.fst])
+    if (args.contains ("--fst-test"))
+        return fsttest::run (arg (args, "--fst-file"), [] { pumpMessages(); });
+    // Logo aux ailes, boutons lumineux, vumètre, façade du Sound Design  (--look-test)
+    if (args.contains ("--look-test"))
+        return looktest::run ([] { pumpMessages(); });
 
     auto stateFile = juce::File (arg (args, "--state"));
     auto outFile = juce::File (arg (args, "--out"));

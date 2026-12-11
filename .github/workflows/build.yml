@@ -86,6 +86,20 @@ jobs:
           if [ -f "$LHT.exe" ]; then LHT="$LHT.exe"; fi
           LOCALHEART_SERVER=ws://127.0.0.1:1 "$LHT" --studio-test
 
+      - name: Test (presets .fst de FL, inserts du mixer, tempo partagé)
+        shell: bash
+        run: |
+          LHT=build/lhtest_artefacts/Release/lhtest
+          if [ -f "$LHT.exe" ]; then LHT="$LHT.exe"; fi
+          LOCALHEART_SERVER=ws://127.0.0.1:1 "$LHT" --fst-test
+
+      - name: Test (logo, boutons et vumètre du Sound Design)
+        shell: bash
+        run: |
+          LHT=build/lhtest_artefacts/Release/lhtest
+          if [ -f "$LHT.exe" ]; then LHT="$LHT.exe"; fi
+          LOCALHEART_SERVER=ws://127.0.0.1:1 "$LHT" --look-test
+
       - name: Test (mixer et samples partagés, à plusieurs)
         shell: bash
         run: |

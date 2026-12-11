@@ -92,13 +92,14 @@ target_sources(localHeart PRIVATE
     Source/ColourPalette.cpp
     Source/AudioInput.cpp
     Source/AudioPage.cpp
-    Source/Sampler.cpp)
+    Source/Sampler.cpp
+    Source/FstPreset.cpp)
 
 if(APPLE)
-    target_sources(localHeart PRIVATE Source/WebSocketClient_mac.mm)
+    target_sources(localHeart PRIVATE Source/WebSocketClient_mac.mm Source/HostWindow_mac.mm)
     target_link_libraries(localHeart PRIVATE "-framework Foundation")
 elseif(WIN32)
-    target_sources(localHeart PRIVATE Source/WebSocketClient_win.cpp)
+    target_sources(localHeart PRIVATE Source/WebSocketClient_win.cpp Source/HostWindow_win.cpp)
     target_compile_options(localHeart PRIVATE /utf-8)
     target_link_libraries(localHeart PRIVATE winhttp)
 

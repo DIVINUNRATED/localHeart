@@ -65,106 +65,324 @@ namespace
         g.drawLine (c.x - r * 0.6f, c.y + r * 0.6f, c.x + r * 0.6f, c.y - r * 0.6f, 1.6f);
     }
 
-    // Ailes : fond blanc rendu transparent (remplissage depuis les bords)
-    juce::Image makeWings()
+    // --- Logo : un cœur ailé. Géométrie d'une aile droite (épaule à l'origine, x vers l'extérieur, y vers le bas) ---
+    constexpr int numFlight = 11, numCoverts = 9;
+    constexpr float wingGap = 0.07f;          // demi-écart entre les deux épaules
+    const float flightLength[numFlight] = { 0.46f, 0.54f, 0.58f, 0.58f, 0.56f, 0.54f, 0.52f, 0.50f, 0.48f, 0.46f, 0.42f };
+
+    juce::Point<float> armAt (float t)        // bord d'attaque de l'aile
     {
-        auto src = juce::ImageCache::getFromMemory (BinaryData::wings_png, BinaryData::wings_pngSize);
-        if (! src.isValid()) return {};
-        juce::Image img (juce::Image::ARGB, src.getWidth(), src.getHeight(), true);
+        const juce::Point<float> a0 (0.0f, 0.0f), a1 (0.14f, -0.30f), a2 (0.45f, -0.44f), a3 (0.86f, -0.40f);
+        const float u = 1.0f - t;
+        return a0 * (u * u * u) + a1 * (3.0f * u * u * t) + a2 * (3.0f * u * t * t) + a3 * (t * t * t);
+    }
+    juce::Point<float> armNormal (float t)    // vers le dessous de l'aile
+    {
+        const auto d = armAt (juce::jmin (1.0f, t + 0.01f)) - armAt (juce::jmax (0.0f, t - 0.01f));
+        const float l = juce::jmax (1.0e-6f, d.getDistanceFromOrigin());
+        return { -d.y / l, d.x / l };
+    }
+
+    juce::Path featherPath (juce::Point<float> root, float angle, float length, float width)
+    {
+        const juce::Point<float> d (std::cos (angle), std::sin (angle)), m (-d.y, d.x);
+        const auto tip = root + d * length;
+        const float wa = width * 0.42f, wb = width * 0.58f;          // le bord d'attaque de la plume est plus étroit
+        juce::Path p;
+        p.startNewSubPath (root + m * (wa * 0.55f));
+        p.cubicTo (root + d * (length * 0.30f) + m * (wa * 1.05f), tip - d * (length * 0.16f) + m * (wa * 0.95f), tip);
+        p.cubicTo (tip - d * (length * 0.16f) - m * (wb * 0.95f), root + d * (length * 0.30f) - m * (wb * 1.05f), root - m * (wb * 0.55f));
+        p.closeSubPath();
+        return p;
+    }
+
+    struct WingPart { juce::Path shape; float level; bool line; juce::Point<float> light, dark; };
+
+    // extra[k] : rotation de chaque rémige autour de sa racine (les plumes suivent l'aile avec retard)
+    void buildWing (std::vector<WingPart>& out, const float* extra)
+    {
+        const float deg = juce::MathConstants<float>::pi / 180.0f;
+        struct Flight { juce::Point<float> root, dir; float angle, length, width, level; };
+        Flight fl[numFlight];
+        for (int k = 0; k < numFlight; ++k)
         {
-            juce::Graphics g (img);
-            g.drawImageAt (src, 0, 0);
+            const float u = (float) k / (numFlight - 1);                  // 0 = pointe de l'aile, 1 = contre le corps
+            const float t = 0.985f + (0.06f - 0.985f) * u;
+            auto& f = fl[k];
+            f.angle = (8.0f + 88.0f * u) * deg + extra[k];
+            f.dir = { std::cos (f.angle), std::sin (f.angle) };
+            f.root = armAt (t) + armNormal (t) * 0.03f;
+            f.length = flightLength[k];
+            f.width = 0.19f + 0.04f * u;
+            f.level = k % 2 == 0 ? 0.60f : 0.70f;
         }
-        const int w = img.getWidth(), h = img.getHeight();
-        juce::Image::BitmapData bd (img, juce::Image::BitmapData::readWrite);
-        std::vector<char> seen ((size_t) (w * h), 0);
-        std::vector<int> stack;
-        auto isBg = [&] (int x, int y) { return bd.getPixelColour (x, y).getPerceivedBrightness() > 0.94f; };
-        for (int x = 0; x < w; ++x) { stack.push_back (x); stack.push_back ((h - 1) * w + x); }
-        for (int y = 0; y < h; ++y) { stack.push_back (y * w); stack.push_back (y * w + w - 1); }
-        while (! stack.empty())
+        // Dessous plein : pas de jour entre les plumes
+        juce::Path under;
+        under.startNewSubPath (armAt (0.0f));
+        for (int i = 1; i <= 24; ++i) under.lineTo (armAt ((float) i / 24.0f));
+        for (auto& f : fl) under.lineTo (f.root + f.dir * (f.length * 0.6f));
+        under.closeSubPath();
+        out.push_back ({ under, 0.50f, false, armAt (0.5f), armAt (0.5f) + armNormal (0.5f) * 0.5f });
+        // Rémiges, de la pointe vers le corps
+        for (auto& f : fl)
         {
-            const int i = stack.back(); stack.pop_back();
-            if (seen[(size_t) i]) continue;
-            const int x = i % w, y = i / w;
-            if (! isBg (x, y)) continue;
-            seen[(size_t) i] = 1;
-            bd.setPixelColour (x, y, juce::Colours::transparentBlack);
-            if (x > 0) stack.push_back (i - 1);
-            if (x < w - 1) stack.push_back (i + 1);
-            if (y > 0) stack.push_back (i - w);
-            if (y < h - 1) stack.push_back (i + w);
+            out.push_back ({ featherPath (f.root, f.angle, f.length, f.width), f.level, false, f.root + f.dir * f.length, f.root });
+            juce::Path shaft;
+            shaft.startNewSubPath (f.root + f.dir * (f.length * 0.10f));
+            shaft.lineTo (f.root + f.dir * (f.length * 0.80f));
+            out.push_back ({ shaft, f.level - 0.24f, true, {}, {} });
         }
-        return img;
+        // Couvertures : une rangée de plumes courtes par-dessus
+        for (int k = 0; k < numCoverts; ++k)
+        {
+            const float u = (float) k / (numCoverts - 1);
+            const float t = 0.93f + (0.08f - 0.93f) * u;
+            const int near = juce::jlimit (0, numFlight - 1, juce::roundToInt (u * (numFlight - 1)));
+            const float ang = (20.0f + 72.0f * u) * deg + extra[near] * 0.5f;
+            const juce::Point<float> d (std::cos (ang), std::sin (ang));
+            const auto root = armAt (t) + armNormal (t) * 0.06f;
+            const float len = 0.26f - 0.06f * u;
+            out.push_back ({ featherPath (root, ang, len, 0.18f), k % 2 == 0 ? 0.80f : 0.86f, false, root + d * len, root });
+        }
+        // Bord d'attaque : bande lisse le long du bras, festonnée dessous, effilée vers la pointe
+        auto depth = [] (float t)
+        {
+            const float taper = juce::jlimit (0.0f, 1.0f, (t - 0.80f) / 0.20f);
+            return (0.05f + 0.05f * std::sin (juce::MathConstants<float>::pi * juce::jmin (1.0f, t * 1.15f))) * (1.0f - 0.75f * taper * taper);
+        };
+        juce::Path band;
+        band.startNewSubPath (armAt (0.0f) - armNormal (0.0f) * 0.035f);
+        for (int i = 1; i <= 24; ++i)
+        {
+            const float t = (float) i / 24.0f;
+            band.lineTo (armAt (t) - armNormal (t) * (0.035f * (1.0f - 0.7f * t)));
+        }
+        band.lineTo (armAt (1.0f) + armNormal (1.0f) * depth (1.0f));
+        const int scallops = 12;
+        for (int j = scallops; j > 0; --j)
+        {
+            const float t0 = (float) (j - 1) / scallops, tm = ((float) j - 0.5f) / scallops;
+            band.quadraticTo (armAt (tm) + armNormal (tm) * (depth (tm) * 1.45f), armAt (t0) + armNormal (t0) * depth (t0));
+        }
+        band.closeSubPath();
+        out.push_back ({ band, 0.95f, false, armAt (0.5f) - armNormal (0.5f) * 0.03f, armAt (0.5f) + armNormal (0.5f) * 0.12f });
+    }
+
+    juce::Path heartPath (juce::Point<float> c, float w)
+    {
+        juce::Path p;
+        p.startNewSubPath (c.x, c.y + w * 0.62f);
+        p.cubicTo (c.x - w * 0.30f, c.y + w * 0.38f, c.x - w * 1.00f, c.y + w * 0.02f, c.x - w * 0.86f, c.y - w * 0.40f);
+        p.cubicTo (c.x - w * 0.74f, c.y - w * 0.78f, c.x - w * 0.16f, c.y - w * 0.80f, c.x, c.y - w * 0.36f);
+        p.cubicTo (c.x + w * 0.16f, c.y - w * 0.80f, c.x + w * 0.74f, c.y - w * 0.78f, c.x + w * 0.86f, c.y - w * 0.40f);
+        p.cubicTo (c.x + w * 1.00f, c.y + w * 0.02f, c.x + w * 0.30f, c.y + w * 0.38f, c.x, c.y + w * 0.62f);
+        p.closeSubPath();
+        return p;
+    }
+
+    // Battement : la descente est plus courte que la montée, les ailes remontent un peu quand elles battent
+    float wingWave (double x) { return (float) ((std::sin (x) + 0.22 * std::sin (2.0 * x)) / 1.08); }
+    float liftOf (float energy, double phase) { return (0.045f + 0.24f * energy) * wingWave (phase) + 0.06f * energy; }
+
+    struct WingsPose { float lift = 0, bob = 0, pulse = 0, press = 1; float extra[numFlight] {}; };
+
+    WingsPose poseOf (float energy, double phase, double clock, bool pressed)
+    {
+        WingsPose p;
+        p.lift = liftOf (energy, phase);
+        const float amp = 0.045f + 0.24f * energy;
+        for (int k = 0; k < numFlight; ++k)
+        {
+            const float u = (float) k / (numFlight - 1);
+            // chaque plume suit le battement avec retard (plus grand vers la pointe) ; l'éventail s'ouvre en descendant ;
+            // les plumes contre le corps restent presque droites (pas de croisement sous le cœur)
+            const float delayed = amp * wingWave (phase - 0.25 - 0.6 * (1.0 - u)) + 0.06f * energy;
+            p.extra[k] = (p.lift - delayed) * 0.45f
+                       + energy * 0.07f * (u - 0.5f) * (1.0f - wingWave (phase)) * 0.5f
+                       + p.lift * 0.7f * juce::jlimit (0.0f, 1.0f, (u - 0.5f) * 2.0f);
+        }
+        p.bob = -0.035f * energy * wingWave (phase - 0.8);
+        const double bt = std::fmod (clock * 1.15, 1.0);                  // cœur : « poum-poum » à 69 battements / min
+        auto bump = [] (double x, double c, double w) { return std::exp (-((x - c) / w) * ((x - c) / w)); };
+        p.pulse = (float) (bump (bt, 0.08, 0.05) + 0.6 * bump (bt, 0.30, 0.055));
+        p.press = pressed ? 0.95f : 1.0f;
+        return p;
+    }
+
+    struct WingsShapes
+    {
+        std::vector<WingPart> parts;     // aile gauche puis aile droite, dans l'ordre de dessin
+        juce::Path silhouette, heart;
+        juce::Point<float> centre, heartCentre;
+        float unit = 1.0f, heartW = 0.0f;
+    };
+
+    WingsShapes shapesAt (const WingsPose& pose, float unit, juce::Point<float> centre)
+    {
+        WingsShapes sh;
+        sh.unit = unit;
+        sh.centre = centre + juce::Point<float> (0.0f, pose.bob * unit);
+        std::vector<WingPart> one;
+        buildWing (one, pose.extra);
+        for (int side = 0; side < 2; ++side)
+        {
+            auto tr = juce::AffineTransform::rotation (-pose.lift).translated (wingGap, 0.0f);
+            if (side == 0) tr = tr.scaled (-1.0f, 1.0f);
+            tr = tr.scaled (unit).translated (sh.centre);
+            for (auto part : one)
+            {
+                part.shape.applyTransform (tr);
+                tr.transformPoint (part.light.x, part.light.y);
+                tr.transformPoint (part.dark.x, part.dark.y);
+                if (! part.line) sh.silhouette.addPath (part.shape);
+                sh.parts.push_back (std::move (part));
+            }
+        }
+        sh.heartW = unit * 0.17f * (1.0f + 0.12f * pose.pulse);
+        sh.heartCentre = sh.centre + juce::Point<float> (0.0f, 0.04f * unit);
+        sh.heart = heartPath (sh.heartCentre, sh.heartW);
+        return sh;
+    }
+
+    // Boîte (en unités d'aile) qui contient le logo dans toutes ses positions : rien n'est jamais coupé
+    juce::Rectangle<float> wingsUnitBounds()
+    {
+        static const juce::Rectangle<float> box = []
+        {
+            juce::Rectangle<float> r;
+            for (float e : { 0.0f, 0.5f, 1.0f })
+                for (int i = 0; i < 64; ++i)
+                {
+                    const auto sh = shapesAt (poseOf (e, juce::MathConstants<double>::twoPi * i / 64.0, 0.08 / 1.15, false), 1.0f, {});
+                    const auto b = sh.silhouette.getBounds().getUnion (sh.heart.getBounds());
+                    r = r.isEmpty() ? b : r.getUnion (b);
+                }
+            return r.expanded (0.02f);
+        }();
+        return box;
+    }
+
+    WingsShapes makeWingsShapes (juce::Rectangle<float> area, const WingsPose& pose)
+    {
+        const auto box = wingsUnitBounds();
+        const float unit = juce::jmax (1.0f, juce::jmin (area.getWidth() / box.getWidth(), area.getHeight() / box.getHeight()));
+        const auto centre = area.getCentre() - box.getCentre() * unit;
+        return shapesAt (pose, unit * pose.press, centre + box.getCentre() * unit * (1.0f - pose.press));
     }
 }
 
 //==============================================================================
 WingsButton::WingsButton()
 {
-    wings = makeWings();
     setTooltip ("Sound design : rack modulaire");
     setMouseCursor (juce::MouseCursor::PointingHandCursor);
+    lastTick = juce::Time::getMillisecondCounterHiRes() * 0.001;
+    startTimerHz (30);
 }
 
-void WingsButton::setTint (juce::Colour c)
+void WingsButton::setTint (juce::Colour c, juce::Colour background, bool glowOnScreen)
 {
-    // Version écran : les ailes deviennent du phosphore
-    glow = c;
-    if (! wings.isValid()) return;
-    juce::Image::BitmapData bd (wings, juce::Image::BitmapData::readWrite);
-    for (int y = 0; y < wings.getHeight(); ++y)
-        for (int x = 0; x < wings.getWidth(); ++x)
-        {
-            auto px = bd.getPixelColour (x, y);
-            if (px.getAlpha() == 0) continue;
-            const float b = 0.35f + 0.65f * px.getPerceivedBrightness();
-            bd.setPixelColour (x, y, c.withMultipliedBrightness (b).withAlpha (px.getFloatAlpha()));
-        }
+    ink = c;
+    bg = background;
+    phosphor = glowOnScreen;
+    repaint();
 }
 
 void WingsButton::mouseEnter (const juce::MouseEvent&) { hover = true; startTimerHz (60); }
-void WingsButton::mouseExit (const juce::MouseEvent&)  { hover = false; }
-void WingsButton::mouseUp (const juce::MouseEvent& e)  { if (contains (e.getPosition()) && onClick) onClick(); }
+void WingsButton::mouseExit (const juce::MouseEvent&)  { hover = false; pressed = false; }
+void WingsButton::mouseDown (const juce::MouseEvent&)  { pressed = true; burst = 1.0f; startTimerHz (60); repaint(); }
+void WingsButton::mouseUp (const juce::MouseEvent& e)
+{
+    pressed = false;
+    repaint();
+    if (getLocalBounds().contains (e.getPosition()) && onClick) onClick();
+}
+
+void WingsButton::step (double seconds)
+{
+    const double dt = juce::jlimit (0.0, 0.1, seconds);          // pas de saut après une pause
+    clock += dt;
+    energy += ((hover ? 1.0f : 0.0f) - energy) * (1.0f - std::exp (-5.0f * (float) dt));
+    burst *= std::exp (-2.2f * (float) dt);
+    phase += juce::MathConstants<double>::twoPi * (0.45 + 1.5 * getEnergy()) * dt;
+    if (phase > 1000.0) phase = std::fmod (phase, juce::MathConstants<double>::twoPi);   // même angle : pas d'à-coup
+}
+
+float WingsButton::getLift() const { return liftOf (getEnergy(), phase); }
+
+juce::Rectangle<float> WingsButton::getDrawnBounds() const
+{
+    const auto sh = makeWingsShapes (getLocalBounds().toFloat().reduced (phosphor ? 4.0f : 2.0f), poseOf (getEnergy(), phase, clock, pressed));
+    return sh.silhouette.getBounds().getUnion (sh.heart.getBounds());
+}
 
 void WingsButton::timerCallback()
 {
-    amount += ((hover ? 1.0f : 0.0f) - amount) * 0.15f;
-    t += 0.16f;
-    if (! hover && amount < 0.01f) { amount = 0.0f; stopTimer(); }
+    const double now = juce::Time::getMillisecondCounterHiRes() * 0.001;
+    const double dt = now - lastTick;
+    lastTick = now;
+    if (! isShowing()) return;
+    step (dt);
+    if (! hover && getEnergy() < 0.02f && getTimerInterval() < 30) startTimerHz (30);      // au repos : 30 images / s suffisent
     repaint();
 }
 
 void WingsButton::paint (juce::Graphics& g)
 {
-    if (! wings.isValid()) return;
-    auto r = getLocalBounds().toFloat().reduced (2.0f);
+    const float e = getEnergy();
+    const auto pose = poseOf (e, phase, clock, pressed);
+    const auto sh = makeWingsShapes (getLocalBounds().toFloat().reduced (phosphor ? 4.0f : 2.0f), pose);
+    const float u = sh.unit;
 
-    if (amount > 0.01f)
+    if (e > 0.01f)          // halo au survol
     {
-        juce::ColourGradient halo (glow.withAlpha (0.22f * amount), r.getCentreX(), r.getCentreY(),
-                                   glow.withAlpha (0.0f), r.getRight(), r.getCentreY(), true);
+        juce::ColourGradient halo (ink.withAlpha ((phosphor ? 0.20f : 0.10f) * e), sh.centre.x, sh.centre.y,
+                                   ink.withAlpha (0.0f), sh.centre.x + u * 1.3f, sh.centre.y, true);
         g.setGradientFill (halo);
-        g.fillEllipse (r);
+        g.fillEllipse (juce::Rectangle<float> (u * 2.6f, u * 1.4f).withCentre (sh.centre.translated (0.0f, -u * 0.05f)));
+    }
+    if (phosphor)           // lueur du phosphore autour du dessin
+    {
+        g.setColour (ink.withAlpha (0.07f));
+        g.strokePath (sh.silhouette, juce::PathStrokeType (u * 0.14f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+        g.setColour (ink.withAlpha (0.12f));
+        g.strokePath (sh.silhouette, juce::PathStrokeType (u * 0.06f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+    }
+    const auto outline = bg.interpolatedWith (ink, 0.10f);
+    const juce::PathStrokeType edge (juce::jmax (0.7f, u * 0.022f), juce::PathStrokeType::curved, juce::PathStrokeType::rounded);
+    for (auto& part : sh.parts)
+    {
+        if (part.line)
+        {
+            g.setColour (bg.interpolatedWith (ink, part.level));
+            g.strokePath (part.shape, juce::PathStrokeType (juce::jmax (0.5f, u * 0.012f)));
+            continue;
+        }
+        juce::ColourGradient cg (bg.interpolatedWith (ink, juce::jmin (1.0f, part.level + 0.08f)), part.light,
+                                 bg.interpolatedWith (ink, part.level - 0.10f), part.dark, false);
+        g.setGradientFill (cg);
+        g.fillPath (part.shape);
+        g.setColour (outline);
+        g.strokePath (part.shape, edge);
     }
 
-    const float scale = juce::jmin (r.getWidth() / wings.getWidth(), r.getHeight() / wings.getHeight());
-    const float w = wings.getWidth() * scale, h = wings.getHeight() * scale;
-    const float x0 = r.getCentreX() - w * 0.5f, y0 = r.getCentreY() - h * 0.5f + std::sin (t) * 1.5f * amount;
-    const float flap = std::sin (t) * 0.32f * amount;
-    const int half = wings.getWidth() / 2;
+    // Le cœur, entre les deux ailes
+    const auto hc = sh.heartCentre;
+    const float hw = sh.heartW;
+    if (phosphor)
     {
-        juce::Graphics::ScopedSaveState ss (g);
-        g.addTransform (juce::AffineTransform::rotation (-flap, r.getCentreX(), r.getCentreY()));
-        g.setOpacity (0.85f + 0.15f * amount);
-        g.drawImage (wings, x0, y0, w * 0.5f, h, 0, 0, half, wings.getHeight());
+        juce::ColourGradient hg (ink.withAlpha (0.18f + 0.22f * pose.pulse), hc.x, hc.y, ink.withAlpha (0.0f), hc.x + hw * 2.2f, hc.y, true);
+        g.setGradientFill (hg);
+        g.fillEllipse (juce::Rectangle<float> (hw * 4.4f, hw * 4.4f).withCentre (hc));
     }
-    {
-        juce::Graphics::ScopedSaveState ss (g);
-        g.addTransform (juce::AffineTransform::rotation (flap, r.getCentreX(), r.getCentreY()));
-        g.setOpacity (0.85f + 0.15f * amount);
-        g.drawImage (wings, x0 + w * 0.5f, y0, w * 0.5f, h, half, 0, wings.getWidth() - half, wings.getHeight());
-    }
+    const auto heartInk = phosphor ? ink.brighter (0.25f + 0.25f * pose.pulse) : ink;
+    juce::ColourGradient hf (heartInk, hc.x - hw * 0.4f, hc.y - hw * 0.5f, heartInk.darker (0.35f), hc.x + hw * 0.5f, hc.y + hw * 0.6f, false);
+    g.setGradientFill (hf);
+    g.fillPath (sh.heart);
+    g.setColour (outline);
+    g.strokePath (sh.heart, edge);
+    g.setColour (juce::Colours::white.withAlpha (phosphor ? 0.45f : 0.30f));
+    g.fillEllipse (hc.x - hw * 0.62f, hc.y - hw * 0.52f, hw * 0.34f, hw * 0.22f);
 }
 
 //==============================================================================
@@ -177,110 +395,272 @@ AmberButton::AmberButton (const juce::String& label, const juce::String& tip) : 
 void AmberButton::paintButton (juce::Graphics& g, bool over, bool down)
 {
     auto b = getLocalBounds().toFloat();
+    const bool on = lit && isEnabled();
+    const float pi = juce::MathConstants<float>::pi;
 
-    // Étiquette gravée au-dessus (comme STATS / ITEMS / DATA)
+    // Étiquette gravée dans le métal, remplie de peinture crème
     auto labelArea = b.removeFromTop (20.0f);
-    g.setFont (caps (14.0f));
+    g.setFont (caps (13.5f));
     g.setColour (juce::Colours::black.withAlpha (0.55f));
+    g.drawText (getButtonText(), labelArea.translated (0.0f, -0.8f), juce::Justification::centred);
+    g.setColour (juce::Colour (0xffd8d1ae).withAlpha (0.20f));
     g.drawText (getButtonText(), labelArea.translated (0.0f, 1.0f), juce::Justification::centred);
-    g.setColour (juce::Colour (0xffe7c46a).withAlpha (isEnabled() ? 0.95f : 0.4f));
+    g.setColour (juce::Colour (0xffeee4c0).withAlpha (isEnabled() ? 0.92f : 0.35f));
     g.drawText (getButtonText(), labelArea, juce::Justification::centred);
 
-    const float d = juce::jmin (b.getWidth(), b.getHeight()) - 4.0f;
-    auto ring = juce::Rectangle<float> (d, d).withCentre (b.getCentre());
+    const float d = juce::jmin (b.getWidth(), b.getHeight()) - 2.0f;
+    const auto c = b.getCentre();
 
-    // Bague métal sombre
-    juce::Path outer;
-    outer.addEllipse (ring);
-    juce::DropShadow (juce::Colours::black.withAlpha (0.7f), 8, { 0, 4 }).drawForPath (g, outer);
-    juce::ColourGradient rg (juce::Colour (0xff5a5646), ring.getX(), ring.getY(), juce::Colour (0xff17160f), ring.getX(), ring.getBottom(), false);
-    g.setGradientFill (rg);
-    g.fillEllipse (ring);
-    g.setColour (juce::Colours::black);
-    g.drawEllipse (ring, 1.2f);
-
-    // Dôme ambré lumineux
-    auto dome = ring.reduced (d * 0.14f).translated (0.0f, down ? 1.2f : 0.0f);
-    const bool on = lit && isEnabled();
-    auto base = on ? amber.brighter (over ? 0.15f : 0.0f) : juce::Colour (0xff5a3a12);
+    // La lumière déborde un peu sur la tôle
     if (on)
     {
-        juce::ColourGradient halo (amber.withAlpha (over ? 0.55f : 0.35f), dome.getCentreX(), dome.getCentreY(),
-                                   amber.withAlpha (0.0f), dome.getRight() + 14.0f, dome.getCentreY(), true);
-        g.setGradientFill (halo);
-        g.fillEllipse (dome.expanded (14.0f));
+        juce::ColourGradient spill (amber.withAlpha (over ? 0.30f : 0.20f), c.x, c.y, amber.withAlpha (0.0f), c.x + d * 0.62f, c.y, true);
+        g.setGradientFill (spill);
+        g.fillEllipse (juce::Rectangle<float> (d * 1.24f, d * 1.24f).withCentre (c));
     }
-    juce::ColourGradient dg (base.brighter (0.55f), dome.getCentreX() - dome.getWidth() * 0.15f, dome.getY() + dome.getHeight() * 0.25f,
-                             base.darker (down ? 0.6f : 0.45f), dome.getRight(), dome.getBottom(), true);
-    g.setGradientFill (dg);
-    g.fillEllipse (dome);
-    juce::ColourGradient core (juce::Colours::white.withAlpha (on ? 0.35f : 0.05f), dome.getCentreX(), dome.getCentreY() - dome.getHeight() * 0.1f,
-                               juce::Colours::transparentWhite, dome.getRight(), dome.getCentreY(), true);
-    g.setGradientFill (core);
-    g.fillEllipse (dome.reduced (dome.getWidth() * 0.18f));
+
+    // Écrou hexagonal de fixation
+    juce::Path nut;
+    const float rn = d * 0.49f;
+    for (int i = 0; i < 6; ++i)
+    {
+        const float a = pi / 6.0f + (float) i * pi / 3.0f;
+        const juce::Point<float> pt (c.x + std::cos (a) * rn, c.y + std::sin (a) * rn);
+        if (i == 0) nut.startNewSubPath (pt); else nut.lineTo (pt);
+    }
+    nut.closeSubPath();
+    juce::DropShadow (juce::Colours::black.withAlpha (0.55f), 6, { 0, 3 }).drawForPath (g, nut);
+    juce::ColourGradient ng (juce::Colour (0xff7d7964), c.x - rn, c.y - rn, juce::Colour (0xff24231c), c.x + rn, c.y + rn, false);
+    g.setGradientFill (ng);
+    g.fillPath (nut);
+    g.setColour (juce::Colours::black.withAlpha (0.6f));
+    g.strokePath (nut, juce::PathStrokeType (1.0f));
+
+    // Bague en métal : chanfrein clair en haut, sombre en bas, stries de tournage
+    const float R = d * 0.40f;
+    auto ring = juce::Rectangle<float> (R * 2.0f, R * 2.0f).withCentre (c);
+    juce::Path rp;
+    rp.addEllipse (ring);
+    juce::DropShadow (juce::Colours::black.withAlpha (0.6f), 5, { 0, 2 }).drawForPath (g, rp);
+    juce::ColourGradient rg (juce::Colour (0xffdcd8c6), c.x, ring.getY(), juce::Colour (0xff36342b), c.x, ring.getBottom(), false);
+    rg.addColour (0.45, juce::Colour (0xff8f8b78));
+    g.setGradientFill (rg);
+    g.fillEllipse (ring);
+    for (int i = 0; i < 4; ++i)
+    {
+        g.setColour (juce::Colours::white.withAlpha (0.05f));
+        g.drawEllipse (ring.reduced (R * (0.03f + (float) i * 0.035f)), 0.6f);
+    }
     g.setColour (juce::Colours::black.withAlpha (0.7f));
-    g.drawEllipse (dome, 1.0f);
-    g.setColour (juce::Colours::white.withAlpha (on ? 0.6f : 0.15f));
-    g.fillEllipse (dome.getX() + dome.getWidth() * 0.25f, dome.getY() + dome.getHeight() * 0.12f, dome.getWidth() * 0.32f, dome.getHeight() * 0.18f);
+    g.drawEllipse (ring, 1.0f);
+
+    // Creux dans lequel la lentille s'enfonce
+    auto well = ring.reduced (R * 0.16f);
+    juce::ColourGradient wg (juce::Colour (0xff0b0a07), c.x, well.getY(), juce::Colour (0xff4a463a), c.x, well.getBottom(), false);
+    g.setGradientFill (wg);
+    g.fillEllipse (well);
+
+    // Lentille ambrée dépolie, éclairée de l'intérieur
+    const float press = down ? 1.0f : 0.0f;
+    auto lens = well.reduced (R * 0.07f + press * 0.8f).translated (0.0f, press * 1.4f);
+    const float rl = lens.getWidth() * 0.5f;
+    const auto lc = lens.getCentre();
+    const juce::Colour hot  = on ? juce::Colour (0xfffff0c8) : juce::Colour (0xff7a5524);
+    const juce::Colour mid  = on ? amber.brighter (over ? 0.12f : 0.0f) : juce::Colour (0xff4f3412);
+    const juce::Colour rimC = on ? juce::Colour (0xff9a4a06) : juce::Colour (0xff22160a);
+    juce::ColourGradient lg (hot, lc.x, lc.y - rl * 0.10f, rimC, lc.x + rl, lc.y, true);
+    lg.addColour (on ? 0.45 : 0.30, mid);
+    g.setGradientFill (lg);
+    g.fillEllipse (lens);
+
+    const int gs = juce::roundToInt (lens.getWidth()) + 2;
+    if (gs > 4 && (! grain.isValid() || grain.getWidth() != gs))
+    {
+        grain = juce::Image (juce::Image::ARGB, gs, gs, true);
+        juce::Graphics gg (grain);
+        juce::Random rng (7);
+        for (int k = 0; k < gs * gs / 3; ++k)
+        {
+            gg.setColour ((rng.nextBool() ? juce::Colours::white : juce::Colours::black).withAlpha (0.08f + rng.nextFloat() * 0.10f));
+            gg.fillRect (rng.nextFloat() * (float) gs, rng.nextFloat() * (float) gs, 1.0f, 1.0f);
+        }
+    }
+    {
+        juce::Graphics::ScopedSaveState ss (g);
+        juce::Path lp;
+        lp.addEllipse (lens);
+        g.reduceClipRegion (lp);
+        g.setOpacity (on ? 0.55f : 0.35f);
+        g.drawImageAt (grain, (int) std::floor (lens.getX()) - 1, (int) std::floor (lens.getY()) - 1);
+        g.setOpacity (1.0f);
+        // ombre de la bague sur le haut de la lentille (plus marquée quand elle est enfoncée)
+        juce::ColourGradient top (juce::Colours::black.withAlpha (0.45f + press * 0.2f), lc.x, lens.getY(),
+                                  juce::Colours::transparentBlack, lc.x, lens.getY() + rl * (0.55f + press * 0.2f), false);
+        g.setGradientFill (top);
+        g.fillRect (lens);
+        // bord plus sombre (épaisseur du verre)
+        juce::ColourGradient fr (juce::Colours::transparentBlack, lc.x, lc.y, juce::Colours::black.withAlpha (0.35f), lc.x + rl, lc.y, true);
+        fr.addColour (0.75, juce::Colours::transparentBlack);
+        g.setGradientFill (fr);
+        g.fillEllipse (lens);
+    }
+    // Reflets : une fenêtre douce, un point net, un liseré de lumière en bas
+    juce::ColourGradient spec (juce::Colours::white.withAlpha (on ? (down ? 0.35f : 0.55f) : 0.22f), lc.x - rl * 0.25f, lens.getY() + rl * 0.30f,
+                               juce::Colours::transparentWhite, lc.x - rl * 0.25f, lens.getY() + rl * 0.85f, false);
+    g.setGradientFill (spec);
+    g.fillEllipse (lc.x - rl * 0.62f, lens.getY() + rl * 0.18f, rl * 0.9f, rl * 0.55f);
+    g.setColour (juce::Colours::white.withAlpha (on ? 0.85f : 0.35f));
+    g.fillEllipse (lc.x - rl * 0.42f, lens.getY() + rl * 0.30f, rl * 0.16f, rl * 0.10f);
+    juce::Path lip;
+    lip.addCentredArc (lc.x, lc.y, rl * 0.86f, rl * 0.86f, 0.0f, pi * 0.70f, pi * 1.30f, true);
+    g.setColour (juce::Colours::white.withAlpha (on ? 0.22f : 0.08f));
+    g.strokePath (lip, juce::PathStrokeType (1.2f));
+    g.setColour (juce::Colours::black.withAlpha (0.65f));
+    g.drawEllipse (lens, 0.9f);
 }
 
 //==============================================================================
+OutputGauge::OutputGauge()
+{
+    setTooltip (juce::String::fromUTF8 ("Niveau de sortie du synth\xc3\xa9 (en %). Le voyant rouge s'allume quand le son sature."));
+}
+
+bool OutputGauge::isPeakLit() const { return juce::Time::getMillisecondCounterHiRes() < peakUntil; }
+
 void OutputGauge::setLevel (float l)
 {
     level = l;
-    const float target = juce::jlimit (0.0f, 1.0f, level);
+    if (l >= 0.98f) peakUntil = juce::Time::getMillisecondCounterHiRes() + 900.0;
+    const float target = juce::jlimit (0.0f, 1.04f, level);          // l'aiguille bute juste après 100
     const float before = shown;
-    shown += (target - shown) * (target > shown ? 0.5f : 0.12f);
-    if (std::abs (shown - before) > 0.002f) repaint();
+    shown += (target - shown) * (target > shown ? 0.45f : 0.12f);
+    const bool led = isPeakLit();
+    if (std::abs (shown - before) > 0.002f || led != ledShown)
+    {
+        ledShown = led;
+        repaint();
+    }
 }
 
 void OutputGauge::paint (juce::Graphics& g)
 {
     auto b = getLocalBounds().toFloat().reduced (3.0f);
-    const float d = juce::jmin (b.getWidth(), b.getHeight());
-    auto r = juce::Rectangle<float> (d, d).withCentre (b.getCentre());
 
-    juce::Path bezel;
-    bezel.addEllipse (r);
-    juce::DropShadow (juce::Colours::black.withAlpha (0.6f), 8, { 0, 3 }).drawForPath (g, bezel);
-    juce::ColourGradient bg (juce::Colour (0xffc9c3a8), r.getX(), r.getY(), juce::Colour (0xff4c4836), r.getRight(), r.getBottom(), false);
-    g.setGradientFill (bg);
-    g.fillEllipse (r);
-    auto face = r.reduced (d * 0.08f);
-    juce::ColourGradient fg (juce::Colour (0xfff1ecd6), face.getCentreX(), face.getY(), juce::Colour (0xffcfc8ab), face.getCentreX(), face.getBottom(), false);
-    g.setGradientFill (fg);
-    g.fillEllipse (face);
+    // Boîtier en bakélite, vissé
+    juce::Path box;
+    box.addRoundedRectangle (b, 8.0f);
+    juce::DropShadow (juce::Colours::black.withAlpha (0.6f), 9, { 0, 4 }).drawForPath (g, box);
+    juce::ColourGradient bk (juce::Colour (0xff36342c), b.getX(), b.getY(), juce::Colour (0xff121110), b.getX(), b.getBottom(), false);
+    g.setGradientFill (bk);
+    g.fillPath (box);
+    juce::ColourGradient rim (juce::Colours::white.withAlpha (0.22f), 0.0f, b.getY(), juce::Colours::black.withAlpha (0.4f), 0.0f, b.getBottom(), false);
+    g.setGradientFill (rim);
+    g.strokePath (box, juce::PathStrokeType (1.2f));
+    for (auto p : { b.getTopLeft().translated (6.5f, 6.5f), b.getTopRight().translated (-6.5f, 6.5f),
+                    b.getBottomLeft().translated (6.5f, -6.5f), b.getBottomRight().translated (-6.5f, -6.5f) })
+        casingScrew (g, p, 3.2f);
 
-    const auto c = face.getCentre();
-    const float rr = face.getWidth() * 0.42f;
-    const float a0 = juce::MathConstants<float>::pi * -0.72f, a1 = juce::MathConstants<float>::pi * 0.72f;
-    juce::Path red;
-    red.addCentredArc (c.x, c.y, rr, rr, 0.0f, a0 + (a1 - a0) * 0.75f, a1, true);
-    g.setColour (juce::Colour (0xffd23b2a));
-    g.strokePath (red, juce::PathStrokeType (face.getWidth() * 0.07f));
-    for (int i = 0; i <= 10; ++i)
+    // Fenêtre : cadran crème rétroéclairé
+    auto face = b.reduced (13.0f, 9.0f);
+    juce::Path win;
+    win.addRoundedRectangle (face, 4.0f);
+    const juce::Point<float> pv (face.getCentreX(), face.getBottom() + face.getHeight() * 0.50f);
+    const float R = face.getHeight() * 1.12f;
+    const float a0 = -0.68f, a1 = 0.68f;                   // radians, 0 = vers le haut
+    auto at = [&] (float v, float rad)
     {
-        const float a = a0 + (a1 - a0) * i / 10.0f;
-        const float l = i % 5 == 0 ? 8.0f : 4.0f;
-        g.setColour (juce::Colour (0xff2a271d));
-        g.drawLine (c.x + std::sin (a) * rr, c.y - std::cos (a) * rr, c.x + std::sin (a) * (rr - l), c.y - std::cos (a) * (rr - l), 1.2f);
-    }
-    g.setColour (juce::Colour (0xff2a271d));
-    g.setFont (caps (10.0f));
-    g.drawText ("OUT x100", face.withTrimmedTop (face.getHeight() * 0.58f).withHeight (12.0f), juce::Justification::centred);
+        const float a = a0 + (a1 - a0) * v;
+        return juce::Point<float> (pv.x + std::sin (a) * rad, pv.y - std::cos (a) * rad);
+    };
+    const juce::Colour ink (0xff2a2418), redInk (0xffb02a1a);
+    {
+        juce::Graphics::ScopedSaveState ss (g);
+        g.reduceClipRegion (win);
+        juce::ColourGradient fg (juce::Colour (0xfff7edcb), face.getCentreX(), face.getY() + face.getHeight() * 0.6f,
+                                 juce::Colour (0xffc9b487), face.getX(), face.getY(), true);
+        g.setGradientFill (fg);
+        g.fillRect (face);
 
-    const float a = a0 + (a1 - a0) * shown;
-    g.setColour (juce::Colours::black.withAlpha (0.25f));
-    g.drawLine (c.x + 1.5f, c.y + 2.0f, c.x + 1.5f + std::sin (a) * rr * 0.95f, c.y + 2.0f - std::cos (a) * rr * 0.95f, 2.4f);
-    g.setColour (juce::Colour (0xff1b1a14));
-    g.drawLine (c.x, c.y, c.x + std::sin (a) * rr * 0.95f, c.y - std::cos (a) * rr * 0.95f, 2.0f);
-    g.setColour (juce::Colour (0xffd23b2a));
-    g.drawLine (c.x + std::sin (a) * rr * 0.7f, c.y - std::cos (a) * rr * 0.7f, c.x + std::sin (a) * rr * 0.95f, c.y - std::cos (a) * rr * 0.95f, 2.0f);
-    juce::ColourGradient hub (juce::Colour (0xff8e8a75), c.x - 4, c.y - 4, juce::Colour (0xff2a271d), c.x + 4, c.y + 4, false);
-    g.setGradientFill (hub);
-    g.fillEllipse (c.x - 6.0f, c.y - 6.0f, 12.0f, 12.0f);
-    g.setColour (juce::Colours::white.withAlpha (0.12f));
-    g.fillEllipse (face.getX() + face.getWidth() * 0.15f, face.getY() + face.getHeight() * 0.06f, face.getWidth() * 0.5f, face.getHeight() * 0.25f);
+        juce::Path arc;
+        arc.addCentredArc (pv.x, pv.y, R, R, 0.0f, a0, a0 + (a1 - a0) * 0.8f, true);
+        g.setColour (ink);
+        g.strokePath (arc, juce::PathStrokeType (1.1f));
+        juce::Path red;
+        red.addCentredArc (pv.x, pv.y, R + 2.5f, R + 2.5f, 0.0f, a0 + (a1 - a0) * 0.8f, a1, true);
+        g.setColour (juce::Colour (0xffc8321f));
+        g.strokePath (red, juce::PathStrokeType (5.0f));
+        for (int i = 0; i <= 20; ++i)
+        {
+            const float v = (float) i / 20.0f;
+            const bool major = i % 4 == 0;
+            g.setColour (v > 0.79f ? redInk : ink);
+            g.drawLine ({ at (v, R), at (v, R + (major ? 7.0f : 3.5f)) }, major ? 1.3f : 0.9f);
+        }
+        g.setFont (caps (10.0f));
+        for (int i = 0; i <= 5; ++i)
+        {
+            const float v = (float) i / 5.0f;
+            g.setColour (v > 0.79f ? redInk : ink);
+            g.drawText (juce::String (i * 20), juce::Rectangle<float> (22.0f, 12.0f).withCentre (at (v, R + 14.0f)), juce::Justification::centred);
+        }
+        g.setColour (ink);
+        g.setFont (caps (14.0f));
+        g.drawText ("OUT", juce::Rectangle<float> (60.0f, 14.0f).withCentre ({ face.getCentreX(), face.getBottom() - face.getHeight() * 0.40f }),
+                    juce::Justification::centred);
+
+        // Voyant de crête
+        const auto ledC = juce::Point<float> (face.getRight() - 9.0f, face.getY() + 9.0f);
+        if (isPeakLit())
+        {
+            juce::ColourGradient lg (juce::Colour (0xffff5a3c).withAlpha (0.55f), ledC.x, ledC.y, juce::Colour (0x00ff5a3c), ledC.x + 10.0f, ledC.y, true);
+            g.setGradientFill (lg);
+            g.fillEllipse (juce::Rectangle<float> (20.0f, 20.0f).withCentre (ledC));
+        }
+        g.setColour (isPeakLit() ? juce::Colour (0xffff4a2a) : juce::Colour (0xff4a1410));
+        g.fillEllipse (juce::Rectangle<float> (7.0f, 7.0f).withCentre (ledC));
+        g.setColour (juce::Colours::white.withAlpha (isPeakLit() ? 0.8f : 0.3f));
+        g.fillEllipse (ledC.x - 2.2f, ledC.y - 2.4f, 2.2f, 1.6f);
+        g.setColour (juce::Colours::black.withAlpha (0.5f));
+        g.drawEllipse (juce::Rectangle<float> (7.0f, 7.0f).withCentre (ledC), 0.8f);
+
+        // Aiguille et son ombre sur le cadran
+        const float v = juce::jlimit (-0.02f, 1.04f, shown);
+        const auto tip = at (v, R + 5.0f);
+        g.setColour (juce::Colours::black.withAlpha (0.18f));
+        g.drawLine ({ pv.translated (2.0f, 2.5f), tip.translated (2.0f, 2.5f) }, 2.2f);
+        g.setColour (juce::Colour (0xff15120c));
+        g.drawLine ({ pv, tip }, 1.4f);
+
+        // Capot du pivot
+        const float rh = R * 0.62f;
+        juce::Path hood;
+        hood.addEllipse (pv.x - rh, pv.y - rh, rh * 2.0f, rh * 2.0f);
+        juce::ColourGradient hg (juce::Colour (0xff3d392e), pv.x, pv.y - rh, juce::Colour (0xff15130f), pv.x, pv.y - rh * 0.6f, false);
+        g.setGradientFill (hg);
+        g.fillPath (hood);
+        g.setColour (juce::Colours::white.withAlpha (0.25f));
+        g.strokePath (hood, juce::PathStrokeType (1.0f));
+
+        // Vignette (le rétroéclairage faiblit vers les bords)
+        juce::ColourGradient vig (juce::Colours::transparentBlack, face.getCentreX(), face.getCentreY(),
+                                  juce::Colours::black.withAlpha (0.28f), face.getX(), face.getY(), true);
+        g.setGradientFill (vig);
+        g.fillRect (face);
+
+        // Verre : reflet en biais
+        juce::Path glare;
+        glare.startNewSubPath (face.getX(), face.getY());
+        glare.lineTo (face.getX() + face.getWidth() * 0.62f, face.getY());
+        glare.lineTo (face.getX() + face.getWidth() * 0.30f, face.getBottom());
+        glare.lineTo (face.getX(), face.getBottom());
+        glare.closeSubPath();
+        juce::ColourGradient gl (juce::Colours::white.withAlpha (0.20f), face.getX(), face.getY(),
+                                 juce::Colours::white.withAlpha (0.0f), face.getX() + face.getWidth() * 0.4f, face.getBottom(), false);
+        g.setGradientFill (gl);
+        g.fillPath (glare);
+    }
+    g.setColour (juce::Colours::black.withAlpha (0.6f));
+    g.strokePath (win, juce::PathStrokeType (1.6f));
 }
 
 //==============================================================================
@@ -1475,7 +1855,7 @@ SoundDesignPage::SoundDesignPage (LocalHeartProcessor& p)
       backBtn ("RETOUR", "Retour au piano roll")
 {
     setOpaque (true);
-    wings.setTint (phos);
+    wings.setTint (phos, juce::Colour (0xff081a0d), true);
     wings.onClick = [this] { if (onClose) onClose(); };
     wings.setTooltip ("Retour au piano roll");
     addAndMakeVisible (wings);
@@ -1604,15 +1984,16 @@ void SoundDesignPage::resized()
     headerArea = inner.removeFromTop (64);
     footerArea = inner.removeFromBottom (26);
     viewport.setBounds (inner.reduced (2, 6));
-    wings.setBounds (headerArea.withWidth (96).reduced (0, 4));
+    wings.setBounds (headerArea.withWidth (100));
 
-    // Boîtier : cadran à gauche, boutons ambrés au centre
-    auto bar = buttonBar.reduced (30, 8);
-    gauge.setBounds (bar.removeFromLeft (104).withSizeKeepingCentre (100, 100));
-    bar.removeFromLeft (30);
-    const int bw = 86, gap = 22;
-    const int total = 6 * bw + 5 * gap;
-    auto row = bar.withSizeKeepingCentre (juce::jmin (total, bar.getWidth()), 100);
+    // Façade du bas : vumètre à gauche, boutons lumineux au centre, haut-parleur à droite
+    auto bar = buttonBar.reduced (40, 10);
+    gauge.setBounds (bar.removeFromLeft (172).withSizeKeepingCentre (168, 94));
+    grilleArea = bar.removeFromRight (150).withSizeKeepingCentre (138, 80);
+    bar.reduce (16, 0);
+    const int gap = 22;
+    const int bw = juce::jlimit (60, 86, (bar.getWidth() - 5 * gap) / 6);
+    auto row = bar.withSizeKeepingCentre (6 * bw + 5 * gap, 100);
     for (auto* btn : { &addBtn, &presetBtn, &defaultBtn, &clearBtn, &activeBtn, &backBtn })
     {
         btn->setBounds (row.removeFromLeft (bw));
@@ -1649,17 +2030,71 @@ void SoundDesignPage::resized()
     juce::ColourGradient lip (juce::Colours::black.withAlpha (0.6f), 0.0f, bezel.getY(), juce::Colour (0xff8b866a).withAlpha (0.4f), 0.0f, bezel.getBottom(), false);
     g.setGradientFill (lip);
     g.strokePath (bz, juce::PathStrokeType (3.0f));
-    for (auto c : { juce::Point<float> (14, 14), juce::Point<float> (all.getRight() - 14, 14),
-                    juce::Point<float> (14, all.getBottom() - 14), juce::Point<float> (all.getRight() - 14, all.getBottom() - 14) })
+    for (auto c : { juce::Point<float> (14, 14), juce::Point<float> (all.getRight() - 14, 14) })
         casingScrew (g, c);
-    for (int k = 0; k < 7; ++k)
+
+    // Plaque de façade en métal brossé, vissée dans le boîtier
+    auto plate = buttonBar.toFloat().reduced (18.0f, 8.0f);
+    juce::Path pp;
+    pp.addRoundedRectangle (plate, 10.0f);
+    g.setColour (juce::Colours::black.withAlpha (0.45f));
+    g.strokePath (pp, juce::PathStrokeType (4.0f));                       // le joint autour
+    juce::ColourGradient pg (juce::Colour (0xff6c6751), 0.0f, plate.getY(), juce::Colour (0xff45412f), 0.0f, plate.getBottom(), false);
+    g.setGradientFill (pg);
+    g.fillPath (pp);
     {
-        auto slot = juce::Rectangle<float> (all.getRight() - 150.0f + k * 16.0f, (float) buttonBar.getY() + 26.0f, 7.0f, 64.0f);
-        g.setColour (juce::Colour (0xff1c1b14));
-        g.fillRoundedRectangle (slot, 3.5f);
-        g.setColour (juce::Colour (0xff8b866a).withAlpha (0.35f));
-        g.drawLine (slot.getX() + 1.0f, slot.getBottom() + 1.0f, slot.getRight() - 1.0f, slot.getBottom() + 1.0f, 1.0f);
+        juce::Graphics::ScopedSaveState ss (g);
+        g.reduceClipRegion (pp);
+        juce::Random br (7);
+        for (float y = plate.getY(); y < plate.getBottom(); y += 1.0f)
+            for (int k = 0; k < 3; ++k)
+            {
+                const float x = plate.getX() + br.nextFloat() * plate.getWidth(), len = 40.0f + br.nextFloat() * 260.0f;
+                g.setColour ((br.nextBool() ? juce::Colours::white : juce::Colours::black).withAlpha (0.025f + br.nextFloat() * 0.03f));
+                g.fillRect (x, y, len, 1.0f);
+            }
+        juce::ColourGradient wear (juce::Colours::transparentWhite, plate.getCentreX(), plate.getCentreY(),
+                                   juce::Colours::white.withAlpha (0.06f), plate.getX(), plate.getY(), true);
+        g.setGradientFill (wear);
+        g.fillRect (plate);
     }
+    juce::ColourGradient pe (juce::Colour (0xffcfc9a6).withAlpha (0.45f), 0.0f, plate.getY(), juce::Colours::black.withAlpha (0.5f), 0.0f, plate.getBottom(), false);
+    g.setGradientFill (pe);
+    g.strokePath (pp, juce::PathStrokeType (1.2f));
+    for (auto c : { plate.getTopLeft().translated (11.0f, 11.0f), plate.getTopRight().translated (-11.0f, 11.0f),
+                    plate.getBottomLeft().translated (11.0f, -11.0f), plate.getBottomRight().translated (-11.0f, -11.0f) })
+        casingScrew (g, c, 5.0f);
+
+    // Haut-parleur : tôle perforée devant la membrane
+    auto gr = grilleArea.toFloat();
+    juce::Path gp;
+    gp.addRoundedRectangle (gr, 8.0f);
+    g.setColour (juce::Colours::black.withAlpha (0.5f));
+    g.strokePath (gp, juce::PathStrokeType (3.0f));
+    g.setColour (juce::Colour (0xff4f4b3a));
+    g.fillPath (gp);
+    {
+        juce::Graphics::ScopedSaveState ss (g);
+        g.reduceClipRegion (gp);
+        const float pitchX = 7.4f, pitchY = 6.4f, hr = 2.05f;
+        const auto cc = gr.getCentre();
+        int line = 0;
+        for (float y = gr.getY() + 7.0f; y < gr.getBottom() - 5.0f; y += pitchY, ++line)
+            for (float x = gr.getX() + 7.0f + (float) (line % 2) * pitchX * 0.5f; x < gr.getRight() - 5.0f; x += pitchX)
+            {
+                const float dn = juce::jmin (1.0f, juce::Point<float> ((x - cc.x) / (gr.getWidth() * 0.5f), (y - cc.y) / (gr.getHeight() * 0.5f)).getDistanceFromOrigin());
+                g.setColour (juce::Colours::white.withAlpha (0.13f));
+                g.fillEllipse (x - hr, y - hr + 0.8f, hr * 2.0f, hr * 2.0f);
+                g.setColour (juce::Colour (0xff050504).interpolatedWith (juce::Colour (0xff2b291f), (1.0f - dn) * 0.8f));   // le cône, plus clair au centre
+                g.fillEllipse (x - hr, y - hr, hr * 2.0f, hr * 2.0f);
+            }
+        juce::ColourGradient ish (juce::Colours::black.withAlpha (0.45f), 0.0f, gr.getY(), juce::Colours::transparentBlack, 0.0f, gr.getY() + 10.0f, false);
+        g.setGradientFill (ish);
+        g.fillRect (gr);
+    }
+    juce::ColourGradient ge (juce::Colours::black.withAlpha (0.6f), 0.0f, gr.getY(), juce::Colour (0xffcfc9a6).withAlpha (0.35f), 0.0f, gr.getBottom(), false);
+    g.setGradientFill (ge);
+    g.strokePath (gp, juce::PathStrokeType (1.2f));
     auto plateR = juce::Rectangle<float> (all.getCentreX() - 100.0f, 2.0f, 200.0f, 20.0f);   // gravé en haut du boîtier
     g.setFont (title (15.0f, 0.04f));
     g.setColour (juce::Colours::black.withAlpha (0.5f));

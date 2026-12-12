@@ -27,9 +27,11 @@ jobs:
         run: cmake -S plugin -B build -DCMAKE_BUILD_TYPE=Release -DLH_BUILD_TESTS=ON
 
       - name: Build
+        id: compile
         run: cmake --build build --config Release --target localHeart_VST3 lhtest ${{ runner.os == 'Windows' && 'localHeart-update' || 'localHeart_AU' }}
 
       - name: Test (2 participants, room avec code)
+        if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
         shell: bash
         run: |
           (cd server && npm ci --silent)
@@ -38,6 +40,7 @@ jobs:
           bash plugin/Tests/ci/two-users.sh "$LHT" server
 
       - name: Test (toutes les pistes ensemble, solo, mute)
+        if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
         shell: bash
         run: |
           LHT=build/lhtest_artefacts/Release/lhtest
@@ -45,6 +48,7 @@ jobs:
           LOCALHEART_SERVER=ws://127.0.0.1:1 "$LHT" --mix-test
 
       - name: Test (écoute en direct et Lock in, à plusieurs)
+        if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
         shell: bash
         run: |
           LHT=build/lhtest_artefacts/Release/lhtest
@@ -52,6 +56,7 @@ jobs:
           bash plugin/Tests/ci/live-lock.sh "$LHT" server
 
       - name: Test (piste Control, souris et son)
+        if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
         shell: bash
         run: |
           LHT=build/lhtest_artefacts/Release/lhtest
@@ -59,6 +64,7 @@ jobs:
           LOCALHEART_SERVER=ws://127.0.0.1:1 "$LHT" --control-test
 
       - name: Test (patterns, playlist, transport, annuler, outils, projet .lh4, interface)
+        if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
         shell: bash
         run: |
           LHT=build/lhtest_artefacts/Release/lhtest
@@ -66,6 +72,7 @@ jobs:
           LOCALHEART_SERVER=ws://127.0.0.1:1 "$LHT" --song-test
 
       - name: Test (mixer, inserts, effets, envois, sidechain, solo, sampler, fenêtre Mixer)
+        if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
         shell: bash
         run: |
           LHT=build/lhtest_artefacts/Release/lhtest
@@ -73,6 +80,7 @@ jobs:
           LOCALHEART_SERVER=ws://127.0.0.1:1 "$LHT" --mixer-test
 
       - name: Test (Browser, rangement, écoute, glisser-déposer)
+        if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
         shell: bash
         run: |
           LHT=build/lhtest_artefacts/Release/lhtest
@@ -80,6 +88,7 @@ jobs:
           LOCALHEART_SERVER=ws://127.0.0.1:1 "$LHT" --browser-test
 
       - name: Test (plein écran, lien avec FL, palette, entrée audio et enregistrement)
+        if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
         shell: bash
         run: |
           LHT=build/lhtest_artefacts/Release/lhtest
@@ -88,6 +97,7 @@ jobs:
           NSZombieEnabled=YES LOCALHEART_SERVER=ws://127.0.0.1:1 "$LHT" --studio-test
 
       - name: Test (presets .fst de FL, inserts du mixer, tempo partagé)
+        if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
         shell: bash
         run: |
           LHT=build/lhtest_artefacts/Release/lhtest
@@ -95,6 +105,7 @@ jobs:
           LOCALHEART_SERVER=ws://127.0.0.1:1 "$LHT" --fst-test
 
       - name: Test (mixer et samples partagés, à plusieurs)
+        if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
         shell: bash
         run: |
           LHT=build/lhtest_artefacts/Release/lhtest
@@ -102,6 +113,7 @@ jobs:
           bash plugin/Tests/ci/mixer-room.sh "$LHT" server
 
       - name: Test (souris des autres dans toutes les fenêtres)
+        if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
         shell: bash
         run: |
           LHT=build/lhtest_artefacts/Release/lhtest
@@ -109,6 +121,7 @@ jobs:
           bash plugin/Tests/ci/cursors-room.sh "$LHT" server
 
       - name: Test (retard du réseau, serveur de la même machine)
+        if: ${{ !cancelled() && steps.compile.outcome == 'success' }}
         shell: bash
         run: |
           LHT=build/lhtest_artefacts/Release/lhtest

@@ -52,6 +52,22 @@ static void pumpMessages()
    #endif
 }
 
+// Pareil, mais réveillée dès qu'un message arrive : pour mesurer un retard sans compter l'attente du test
+static void pumpUntilMessage()
+{
+   #if JUCE_WINDOWS
+    MsgWaitForMultipleObjects (0, nullptr, FALSE, 10, QS_ALLINPUT);
+    MSG msg;
+    while (PeekMessageW (&msg, nullptr, 0, 0, PM_REMOVE))
+    {
+        TranslateMessage (&msg);
+        DispatchMessageW (&msg);
+    }
+   #else
+    pumpMessages();
+   #endif
+}
+
 juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter();
 
 struct TestPlayHead : juce::AudioPlayHead
@@ -223,7 +239,7 @@ int main (int argc, char** argv)
     }
     // Retard du réseau, avec deux vrais serveurs  (--net-test <adresse> <autre adresse>, voir ci/net-room.sh)
     if (const int i = args.indexOf ("--net-test"); i >= 0)
-        return nettest::run (dynamic_cast<LocalHeartProcessor&> (*proc), args[i + 1], args[i + 2], [] { pumpMessages(); });
+        return nettest::run (dynamic_cast<LocalHeartProcessor&> (*proc), args[i + 1], args[i + 2], [] { pumpUntilMessage(); });
     // Mesures : charge du processeur et temps de calcul du son  (--perf-test)
     if (args.contains ("--perf-test"))
         return perftest::run (arg (args, "--perf-seconds", "4").getDoubleValue(), [] { pumpMessages(); });

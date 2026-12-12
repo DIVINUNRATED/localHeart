@@ -126,7 +126,8 @@ inline void run (mixtest::Rig& r, LocalHeartEditor& ed, const std::function<void
     {
         const auto t0 = juce::Time::getMillisecondCounterHiRes();
         double next = t0;
-        while (juce::Time::getMillisecondCounterHiRes() - t0 < ms)
+        // Au moins quelques blocs, même si la machine est lente (CI Windows) : un seul serait le fondu de coupure
+        for (int blocks = 0; blocks < 6 || juce::Time::getMillisecondCounterHiRes() - t0 < ms; ++blocks)
         {
             p.processBlock (buf, midi);
             if (each) each();

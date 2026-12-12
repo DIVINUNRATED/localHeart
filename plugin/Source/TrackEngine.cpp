@@ -776,7 +776,7 @@ void TrackEngine::openPluginWindow (int i)
         pushFullState (i); // à la fermeture, on envoie l'état complet (presets, etc.)
     });
 
-    session.setPresence ("Plugin " + s.instance->getName() + juce::String::fromUTF8 (" · ") + id, id, false, 0, 0);
+    session.setPresence ("Plugin " + s.instance->getName() + juce::String::fromUTF8 (" · ") + id, id);
 }
 
 void TrackEngine::hostedParamChanged (int slot, int paramIndex, float value)

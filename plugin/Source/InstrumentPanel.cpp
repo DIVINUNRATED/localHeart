@@ -202,7 +202,7 @@ void InstrumentPanel::showRackMenu (bool instrument, int replaceSlot, juce::Comp
     else
         for (auto& [maker, sub] : byMaker) menu.addSubMenu (maker, sub);
 
-    proc.getSession().setPresence (u8 ("Choisit un plugin · ") + proc.getTrackId(), proc.getTrackId(), false, 0, 0);
+    proc.getSession().setPresence (u8 ("Choisit un plugin · ") + proc.getTrackId(), proc.getTrackId());
     juce::Component::SafePointer<InstrumentPanel> safe (this);
     menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (target), [safe, replaceSlot, flat] (int result)
     {

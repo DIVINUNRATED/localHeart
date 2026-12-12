@@ -127,7 +127,7 @@ struct User
     juce::Colour colour;
     bool hasCursor = false;
     bool live = false, locked = false;     // écoute en direct / Lock in
-    double cursorBeat = 0.0, cursorPitch = 0.0;
+    juce::var cursor;                      // place de sa souris (voir Cursors.h)
 };
 
 enum class ChangeKind { notes, loopLen, slot, slotState, param, patch, channel, reset, song };
@@ -361,8 +361,8 @@ public:
     /** Publie une piste complète (ex: projet rechargé, ou piste renommée). */
     void publishTrack (const Track& t, bool notify = true);
 
-    void setPresence (const juce::String& focus, const juce::String& track,
-                      bool hasCursor, double beat, double pitch);
+    /** Ce que je fais, et où est ma souris (objet décrit dans Cursors.h ; vide = pas de souris). */
+    void setPresence (const juce::String& focus, const juce::String& track, const juce::var& cursor = {});
 
     void sendMessage (const juce::var& msg);
     void sendBinary (const juce::var& header, const void* data, size_t size);
@@ -452,7 +452,6 @@ private:
     bool openedFlag = false, closedFlag = false;
     juce::String closeReason;
 
-    juce::uint32 lastPresenceMs = 0;
 
     std::unique_ptr<juce::PropertiesFile> settings;
     std::unique_ptr<SampleStore> samples;

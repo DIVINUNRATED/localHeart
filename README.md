@@ -166,7 +166,7 @@ Voir [Installer sur Windows](#installer-sur-windows), puis il entre le code de l
 | Mixer localHeart : inserts, faders, pan, mute, envois, sidechain, effets et leurs réglages (le solo reste à toi) | Entrées / sorties audio séparées (multi-sorties vers le mixer de FL) |
 | Samples (sampler, clips audio), envoyés par le serveur | Un effet du mixer que tu n'as pas : il est contourné chez toi (les effets localHeart, eux, sont partout) |
 | Patterns (sans limite de longueur), playlist, couleurs des pistes | Plugins natifs FL (Sytrus, FLEX, Fruity…) : ce ne sont pas des fichiers VST, le rack ne peut pas les charger |
-| Présence : qui est là, ce qu'il fait, sa souris dans le piano roll | Jouer en live au clavier sur un plugin que tu n'as pas |
+| Présence : qui est là, ce qu'il fait, sa souris dans toutes les fenêtres | Jouer en live au clavier sur un plugin que tu n'as pas |
 
 **Comment marche le son des plugins manquants :** celui qui a les plugins calcule la boucle complète de la piste en arrière-plan, sur des copies de ses plugins, donc sans gêner ce qu'il entend. Il l'envoie (environ 400 Ko par 2 secondes de boucle). Chez l'autre, la boucle est jouée calée sur sa propre lecture FL. Après chaque modif, le nouveau son arrive en moins d'une seconde.
 

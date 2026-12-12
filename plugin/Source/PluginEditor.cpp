@@ -34,6 +34,7 @@ LocalHeartEditor::LocalHeartEditor (LocalHeartProcessor& p)
         topBar.setBounds (r.removeFromTop (TopBar::height));
         collabBar.setBounds (r.removeFromBottom (CollabBar::height));
         workspace.setBounds (r);
+        cursors.setBounds (root.getLocalBounds());
     };
     root.onKey = [this] (const juce::KeyPress& k) { return handleKey (k); };
     root.fileInterest = [this] (const juce::StringArray& f) { return isInterestedInFileDrag (f); };
@@ -140,6 +141,8 @@ LocalHeartEditor::LocalHeartEditor (LocalHeartProcessor& p)
         g.drawText (u8 ("localHeart"), workspace.getLocalBounds().removeFromBottom (60), juce::Justification::centred);
     };
     root.addAndMakeVisible (workspace);
+    cursors.colourForUser = [this] (const juce::String& id) { return colourForUser (id); };
+    root.addAndMakeVisible (cursors);
 
     proc.addChangeListener (this);
     proc.getSession().addChangeListener (this);
@@ -370,6 +373,7 @@ void LocalHeartEditor::timerCallback()
     topBar.animate();
     if (workspace.isOpen ("piano")) rollPanel.animate();
     if (workspace.isOpen ("playlist")) playlist.animate();
+    cursors.tick();
     if (++ticks % 15 == 0) refresh();
 }
 

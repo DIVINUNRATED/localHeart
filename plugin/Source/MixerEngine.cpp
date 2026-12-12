@@ -578,7 +578,7 @@ void MixerEngine::openFx (int idx, int slot)
         if (auto* x = liveAt (idx, slot)) x->window.reset();
         pushState (idx, slot);                            // à la fermeture : état complet (presets…)
     });
-    session.setPresence ("Mixer " + title, {}, false, 0, 0);
+    session.setPresence ("Mixer " + title, {});
 }
 
 void MixerEngine::pushState (int idx, int slot)

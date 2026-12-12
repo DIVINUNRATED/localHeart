@@ -43,7 +43,7 @@ public:
     void zoomBy (double factor, double anchorX);
     void zoomRows (int delta, double anchorY);
     void fit();
-    /** Appelé 30 fois/s : redessine seulement la tête de lecture, les souris des autres et le clavier. */
+    /** Appelé 30 fois/s : redessine seulement la tête de lecture et le clavier. */
     void animate();
 
     // Actions
@@ -101,7 +101,6 @@ private:
     double snapNear (double b) const  { return std::round (b / snapGrid()) * snapGrid(); }
     std::vector<lh::Note> targetNotes() const;          // sélection, sinon tout le pattern
     bool inKeyboard (int x) const     { return x < viewX() + keysW; }
-    void sendPresence (const juce::MouseEvent*);
     void paintKeyboard (juce::Graphics&, juce::Rectangle<int> clip);
     void splitNote (const lh::Note&, double at);
     void chopNote (const lh::Note&);
@@ -127,7 +126,6 @@ private:
     int lastAuditionPitch = -1;
     int lastPlayX = -1000, lastKeyLit = -2, lastHoverKey = -1;
     bool lastPlaying = false, editOpen = false;
-    std::map<juce::String, juce::Rectangle<int>> lastCursorRects;
 };
 
 //==============================================================================

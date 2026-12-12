@@ -13,6 +13,7 @@
 #include "SoundDesign.h"
 #include "MixerView.h"
 #include "BrowserView.h"
+#include "Cursors.h"
 
 //==============================================================================
 // Contenu de la fenêtre principale. Il vit dans l'éditeur du plugin, ou dans sa propre
@@ -82,6 +83,7 @@ public:
     SoundDesignPage& getSoundPage()    { return soundPage; }
     BrowserView& getBrowser()          { return browserView; }
     SettingsPanel& getSettings()       { return settings; }
+    RemoteCursors& getCursors()        { return cursors; }
 
     // Fichier
     void newProject();
@@ -128,6 +130,7 @@ private:
     MixerView mixerView;
     BrowserView browserView;
     PanelWindow playlistWin, rackWin, rollWin, instWin, soundWin, settingsWin, mixerWin, browserWin;
+    RemoteCursors cursors { proc, root, workspace, rollPanel, playlist };     // les souris des autres, au-dessus de tout
     std::unique_ptr<juce::FileChooser> chooser;
     bool needsRefresh = false;
     int ticks = 0;

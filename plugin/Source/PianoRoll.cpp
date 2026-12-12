@@ -111,21 +111,6 @@ void SharedPianoRoll::animate()
             vp->setViewPosition (juce::jmax (0, x - keysW - 20), vp->getViewPositionY());
     }
 
-    // Souris des autres
-    auto& s = proc.getSession();
-    std::map<juce::String, juce::Rectangle<int>> now;
-    for (auto& [id, u] : s.getUsers())
-    {
-        if (id == s.getMyId() || ! u.hasCursor || s.isLocked() || u.track != proc.getTrackId()) continue;
-        const int cx = (int) beatToX (u.cursorBeat), cy = (int) ((127.0 - u.cursorPitch) * rowH);
-        now[id] = { cx - 4, cy - 4, 170, 44 };
-    }
-    for (auto& [id, r] : lastCursorRects)
-        if (now.find (id) == now.end() || now[id] != r) repaint (r);
-    for (auto& [id, r] : now)
-        if (lastCursorRects.find (id) == lastCursorRects.end() || lastCursorRects[id] != r) repaint (r);
-    lastCursorRects = now;
-
     // Touche du clavier allumée
     const int lit = proc.getAuditionPitch();
     if (lit != lastKeyLit)
@@ -710,57 +695,13 @@ void SharedPianoRoll::paint (juce::Graphics& g)
         g.fillRect ((float) beatToX (pb), (float) clip.getY(), 1.5f, (float) clip.getHeight());
     }
 
-    // Souris des autres
-    for (auto& [id, u] : session.getUsers())
-    {
-        if (id == session.getMyId() || ! u.hasCursor || session.isLocked() || u.track != proc.getTrackId()) continue;
-        const auto c = colourForUser ? colourForUser (id) : u.colour;
-        const float x = (float) beatToX (u.cursorBeat);
-        const float y = (float) ((127.0 - u.cursorPitch) * rowH);
-        juce::Path arrow;
-        arrow.startNewSubPath (x, y);
-        arrow.lineTo (x, y + 16.0f);
-        arrow.lineTo (x + 4.5f, y + 12.0f);
-        arrow.lineTo (x + 11.0f, y + 12.0f);
-        arrow.closeSubPath();
-        g.setColour (c);
-        g.fillPath (arrow);
-        g.setColour (juce::Colours::black);
-        g.strokePath (arrow, juce::PathStrokeType (1.0f));
-
-        auto f = caps (12.0f);
-        const float tw = (float) juce::GlyphArrangement::getStringWidthInt (f, u.name) + 14.0f;
-        juce::Rectangle<float> tag (x + 10.0f, y + 15.0f, tw, 17.0f);
-        g.setColour (c);
-        g.fillRoundedRectangle (tag, 8.5f);
-        g.setColour (juce::Colours::black);
-        g.drawRoundedRectangle (tag, 8.5f, 1.0f);
-        g.setFont (f);
-        g.drawText (u.name, tag, juce::Justification::centred);
-    }
-
     paintKeyboard (g, clip);
 }
 
 //==============================================================================
-void SharedPianoRoll::sendPresence (const juce::MouseEvent* e)
-{
-    auto& s = proc.getSession();
-    if (e == nullptr)
-    {
-        s.setPresence ("Piste " + proc.getTrackId(), proc.getTrackId(), false, 0, 0);
-        return;
-    }
-    const double b = juce::jmax (0.0, xToBeat (e->position.x));
-    const double p = 127.0 - e->position.y / rowH;
-    static const char* toolNames[] = { u8"Sélection", "Piano roll", "Coupe", "Chop", u8"Étire" };
-    s.setPresence (u8 (toolNames[(int) tool]) + u8 (" \xc2\xb7 ") + proc.getTrackId(), proc.getTrackId(), true, b, p);
-}
-
 void SharedPianoRoll::mouseMove (const juce::MouseEvent& e)
 {
     hover = e.getPosition();
-    sendPresence (&e);
     auto* n = noteAt (e.getPosition());
     const bool edge = n != nullptr && std::abs (e.position.x - beatToX (n->start + n->len)) < 6.0;
 
@@ -786,7 +727,6 @@ void SharedPianoRoll::mouseMove (const juce::MouseEvent& e)
 void SharedPianoRoll::mouseExit (const juce::MouseEvent&)
 {
     hover = { -1, -1 };
-    sendPresence (nullptr);
     repaint();
 }
 
@@ -982,7 +922,6 @@ void SharedPianoRoll::mouseDown (const juce::MouseEvent& e)
 void SharedPianoRoll::mouseDrag (const juce::MouseEvent& e)
 {
     hover = e.getPosition();
-    sendPresence (&e);
 
     if (drag == Drag::pan)
     {

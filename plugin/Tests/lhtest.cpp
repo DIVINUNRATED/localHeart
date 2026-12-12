@@ -22,6 +22,7 @@
 #include "StudioTest.h"
 #include "FstTest.h"
 #include "LookTest.h"
+#include "CursorTest.h"
 
 #if JUCE_MAC
  #include <CoreFoundation/CoreFoundation.h>
@@ -194,6 +195,10 @@ int main (int argc, char** argv)
     // Logo aux ailes, boutons lumineux, vumètre, façade du Sound Design  (--look-test)
     if (args.contains ("--look-test"))
         return looktest::run ([] { pumpMessages(); });
+
+    // Souris des autres dans toutes les fenêtres, avec un vrai serveur  (--cursor-test, voir ci/cursors-room.sh)
+    if (args.contains ("--cursor-test"))
+        return cursortest::run ([] { pumpMessages(); });
 
     auto stateFile = juce::File (arg (args, "--state"));
     auto outFile = juce::File (arg (args, "--out"));

@@ -489,7 +489,7 @@ void Session::lockIn()
 {
     if (locked || status != Status::online) return;
     for (auto* l : juce::Array<TrackListener*> (listeners)) l->flushOutgoing();
-    setPresence ("Lock in", {}, false, 0, 0);
+    setPresence ("Lock in", {});
     lockOut.clear();
     lockIn_.clear();
     lockResync = false;
@@ -1199,25 +1199,14 @@ void Session::transport (bool playing, double pos)
 }
 
 //==============================================================================
-void Session::setPresence (const juce::String& focus, const juce::String& track,
-                           bool hasCursor, double beat, double pitch)
+void Session::setPresence (const juce::String& focus, const juce::String& track, const juce::var& cursor)
 {
     if (status != Status::online || ws == nullptr || locked) return;   // Lock in : on ne montre plus ce qu'on fait
-    auto now = juce::Time::getMillisecondCounter();
-    if (hasCursor && now - lastPresenceMs < 33) return; // ~30 fois par seconde max
-    lastPresenceMs = now;
-
     auto* m = new juce::DynamicObject();
     m->setProperty ("t", "presence");
     m->setProperty ("focus", focus);
     m->setProperty ("track", track);
-    if (hasCursor)
-    {
-        auto* cur = new juce::DynamicObject();
-        cur->setProperty ("b", beat);
-        cur->setProperty ("p", pitch);
-        m->setProperty ("cursor", juce::var (cur));
-    }
+    if (cursor.isObject()) m->setProperty ("cursor", cursor);
     ws->sendText (juce::JSON::toString (juce::var (m), true));
 }
 
@@ -1325,13 +1314,8 @@ User Session::userFromVar (const juce::var& v) const
     u.track = v.getProperty ("track", "").toString();
     u.live = (bool) v.getProperty ("live", false);
     u.locked = (bool) v.getProperty ("lock", false);
-    auto cur = v.getProperty ("cursor", juce::var());
-    u.hasCursor = cur.isObject();
-    if (u.hasCursor)
-    {
-        u.cursorBeat = (double) cur.getProperty ("b", 0.0);
-        u.cursorPitch = (double) cur.getProperty ("p", 0.0);
-    }
+    u.cursor = v.getProperty ("cursor", juce::var());
+    u.hasCursor = u.cursor.isObject();
     return u;
 }
 
@@ -1558,16 +1542,14 @@ void Session::handleText (const juce::String& text)
         if (it != users.end())
         {
             auto& u = it->second;
-            u.focus = msg.getProperty ("focus", "").toString();
-            u.track = msg.getProperty ("track", "").toString();
-            auto cur = msg.getProperty ("cursor", juce::var());
-            u.hasCursor = cur.isObject();
-            if (u.hasCursor)
-            {
-                u.cursorBeat = (double) cur.getProperty ("b", 0.0);
-                u.cursorPitch = (double) cur.getProperty ("p", 0.0);
-            }
-            sendChangeMessage();
+            const auto focus = msg.getProperty ("focus", "").toString(), track = msg.getProperty ("track", "").toString();
+            const bool changed = focus != u.focus || track != u.track;
+            u.focus = focus;
+            u.track = track;
+            u.cursor = msg.getProperty ("cursor", juce::var());
+            u.hasCursor = u.cursor.isObject();
+            // La souris seule : l'interface la lit 30 fois par seconde, inutile de tout rafraîchir
+            if (changed) sendChangeMessage();
         }
     }
     else if (t == "render_job")

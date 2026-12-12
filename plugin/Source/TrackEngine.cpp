@@ -24,13 +24,13 @@ namespace
     }
 
     // Ajoute une note au séquenceur : transposition de la piste et répétitions (« note repeat »)
-    void addSeqNote (NoteSnapshot& snap, const Note& n, double start, double len, float transpose)
+    void addSeqNote (NoteSnapshot& snap, const Note& n, double start, double len, float transpose, double skip)
     {
         const int pitch = juce::jlimit (0, 127, n.pitch + (int) std::round (transpose));
         const int count = n.rep + 1;
         const double step = len / count;
         for (int i = 0; i < count; ++i)
-            snap.notes.push_back ({ pitch, start + i * step, count > 1 ? step * 0.85 : len, n.vel, n.pan, n.rel, n.fine });
+            snap.notes.push_back ({ pitch, start + i * step, count > 1 ? step * 0.85 : len, n.vel, n.pan, n.rel, n.fine, count > 1 ? 0.0 : skip });
     }
 
     // Ce qui doit jouer : un pattern (mode Pattern), ou toute la playlist (mode Song)
@@ -68,6 +68,19 @@ namespace
         return false;
     }
 
+    /** Tous les instruments de la piste sont des LH Sampler (clip audio) */
+    bool onlySamplers (const Track& t)
+    {
+        bool any = false;
+        for (auto& sl : t.slots)
+            if (sl.isInstrument())
+            {
+                if (sl.plugin.getProperty ("file", juce::var()).toString() != "lh:sampler") return false;
+                any = true;
+            }
+        return any;
+    }
+
     // Notes à jouer, posées sur la timeline. Avec une zone de boucle, on garde ce qui tombe dedans.
     std::shared_ptr<NoteSnapshot> makeSnapshot (const Session& s, const Track& t, const PlayWhat& what, bool region, double rs, double rLen,
                                                 bool samplerKnowsTrack = true)
@@ -78,11 +91,12 @@ namespace
         snap->notes.reserve (t.notes.size());
         const double L = what.song ? s.songLength() : s.patternLength (what.pat);
         snap->loopBeats = region ? rLen : L;
-        auto add = [&] (const Note& n, double start, double len)
+        snap->sampler = onlySamplers (t);
+        auto add = [&] (const Note& n, double start, double len, double skip)
         {
-            if (! region) { addSeqNote (*snap, n, start, len, transpose); return; }
+            if (! region) { addSeqNote (*snap, n, start, len, transpose, skip); return; }
             const double a = juce::jmax (start, rs), e = juce::jmin (start + len, rs + rLen);
-            if (e > a + 1.0e-6) addSeqNote (*snap, n, a - rs, e - a, transpose);
+            if (e > a + 1.0e-6) addSeqNote (*snap, n, a - rs, e - a, transpose, skip + a - start);
         };
         if (what.song)
         {
@@ -96,14 +110,14 @@ namespace
                     const double a = n.start - c.offset, e = a + n.len;
                     if (e <= 1.0e-6 || a >= c.len - 1.0e-6) continue;
                     const double a2 = juce::jmax (0.0, a), e2 = juce::jmin (c.len, e);
-                    add (n, c.start + a2, e2 - a2);
+                    add (n, c.start + a2, e2 - a2, a2 - a);
                 }
             }
         }
         else
         {
             for (auto& [nid, n] : t.notes)
-                if (n.pat == what.pat) add (n, n.start, n.len);
+                if (n.pat == what.pat) add (n, n.start, n.len, 0.0);
         }
         return snap;
     }
@@ -148,12 +162,6 @@ void TrackEngine::prepare (double sampleRate, int blockSize, bool srChanged)
     sequencer.reset();
     gate.reset (sampleRate, 0.015);
     builtin.prepare (sampleRate);
-    if (srChanged || ! modularPrepared)
-    {
-        modular.prepare (sampleRate);
-        modularPrepared = true;
-        needPatchRebuild = true;   // les tampons dépendent de la fréquence : reconstruit sur le thread message
-    }
 
     const juce::ScopedLock sl (chainLock);
     for (auto& s : live)
@@ -244,11 +252,8 @@ void TrackEngine::process (juce::AudioBuffer<float>& mix, int n, const Transport
 
         const juce::ScopedLock sl (chainLock);     // tenu un instant seulement par le thread message
 
-        // 1) Sons intégrés : synthé localHeart (s'il est actif), sinon piano intégré quand il n'y a aucun instrument
-        modular.setTransport (playing, t.ppq, t.bpm);
-        if (modular.isActive())
-            modular.render (work.getWritePointer (0), work.getWritePointer (1), n, genMidi);
-        else if (! anyInstrument.load())
+        // 1) Piano intégré quand il n'y a aucun instrument
+        if (! anyInstrument.load())
         {
             juce::AudioBuffer<float> view (work.getArrayOfWritePointers(), 2, n);
             builtin.render (view, genMidi, n);
@@ -453,78 +458,8 @@ void TrackEngine::rebuildSlot (int i)
     live[(size_t) i].quietUntil = juce::Time::getMillisecondCounter() + 2000;   // état venu de la room : pas d'écho
 }
 
-void TrackEngine::applyPatchToEngine()
-{
-    auto& t = track();
-    if (t.patch.isEmpty())
-    {
-        mod::Patch off;
-        off.active = false;
-        modular.setPatch (off);
-    }
-    else
-        modular.setPatch (mod::Patch::fromJson (t.patch));
-}
-
-mod::Patch TrackEngine::getPatch()
-{
-    auto& t = track();
-    if (patchToSend.isNotEmpty()) return mod::Patch::fromJson (patchToSend);
-    return t.patch.isNotEmpty() ? mod::Patch::fromJson (t.patch) : mod::Patch::makeDefault();
-}
-
-void TrackEngine::setPatch (const mod::Patch& p)
-{
-    modular.setPatch (p);                 // on entend le changement tout de suite
-    const auto json = p.toJson();
-    const bool structural = track().patch.isEmpty()
-                         || mod::Patch::fromJson (track().patch).structureKey() != p.structureKey();
-    patchToSend = json;
-    if (structural) flushPatch();         // câble / module : envoyé tout de suite ; boutons : regroupés
-}
-
-bool TrackEngine::isSynthActive()
-{
-    auto& t = track();
-    if (patchToSend.isNotEmpty()) return mod::Patch::fromJson (patchToSend).active;
-    return t.patch.isNotEmpty() && mod::Patch::fromJson (t.patch).active;
-}
-
-void TrackEngine::useSynthPreset (int index)
-{
-    setPatch (mod::Patch::makePreset (index));   // se superpose aux instruments du rack
-    flushPatch();
-    host.engineChanged (*this);
-}
-
-void TrackEngine::useBuiltinPiano()
-{
-    if (track().patch.isNotEmpty())
-    {
-        auto p = getPatch();
-        p.active = false;
-        setPatch (p);
-        flushPatch();
-    }
-    host.engineChanged (*this);
-}
-
-void TrackEngine::flushPatch()
-{
-    if (patchToSend.isEmpty()) return;
-    auto* o = new juce::DynamicObject();
-    o->setProperty ("type", "patch_set");
-    o->setProperty ("track", id);
-    o->setProperty ("patch", patchToSend);
-    patchToSend.clear();
-    lastPatchSend = juce::Time::getMillisecondCounter();
-    session.submit (juce::var (o));
-}
-
 void TrackEngine::rebuildAll (bool now)
 {
-    patchToSend.clear();
-    applyPatchToEngine();
     toLoad.clear();
     auto& t = track();
     anyInstrument = t.hasInstrument();
@@ -597,7 +532,6 @@ void TrackEngine::updateAvailability (bool forceRequest)
             mine.id = id;
             mine.loopBeats = t.loopBeats;
             mine.notes = t.notes;
-            mine.patch = t.patch;
             mine.chPitch = t.chPitch;
             o->setProperty ("priv", mine.toVar());
         }
@@ -662,11 +596,6 @@ void TrackEngine::trackChanged (const Change& c)
         case ChangeKind::param:
             if (! c.local)
                 applyRemoteParam (c.idx, c.param, c.value);
-            break;
-
-        case ChangeKind::patch:
-            if (! c.local)
-                applyPatchToEngine();
             break;
 
         case ChangeKind::channel:
@@ -905,20 +834,6 @@ void TrackEngine::tick()
         host.engineChanged (*this);
     }
 
-    // Patch modulaire : envoi regroupé des mouvements de boutons
-    if (patchToSend.isNotEmpty() && juce::Time::getMillisecondCounter() - lastPatchSend > 80)
-        flushPatch();
-    if (needPatchRebuild.exchange (false))
-    {
-        const auto pending = getPatch();
-        const bool has = patchToSend.isNotEmpty();
-        mod::Patch empty;
-        empty.modules.clear();
-        modular.setPatch (empty);         // force la reconstruction (nouvelle fréquence)
-        if (has) modular.setPatch (pending);
-        else applyPatchToEngine();
-    }
-
     flushParams();                        // boutons touchés dans les fenêtres des plugins -> les autres
     // Preset chargé, sample changé… dans un plugin : son état complet part tout de suite (au plus 2 fois / s)
     const auto nowMs = juce::Time::getMillisecondCounter();
@@ -933,7 +848,6 @@ void TrackEngine::tick()
             if (! applyingRemote) pushFullState (i);
         }
     }
-    sendStream();
 
     // Tempo ou fréquence changés alors qu'on dépend du son d'un autre : nouvelle demande
     if (needAvailRefresh.exchange (false))
@@ -1008,14 +922,13 @@ void TrackEngine::startPendingRender()
         base.notes = mine.notes;
         base.loopBeats = mine.loopBeats;
         base.chPitch = mine.chPitch;
-        base.patch = mine.patch;
     }
     dbg ("rendu : " + juce::String ((int) specs.size()) + " plugin(s)");
     const bool useBuiltin = ! base.hasInstrument();
     if (specs.empty() && ! useBuiltin) return;
     const NoteSnapshot notes = *makeSnapshot (session, base, playWhatFrom (req.play, session), false, 0.0, 4.0, false);
 
-    renderer.start (req, specs, notes, useBuiltin, base.patch, [this] (const LoopRenderer::Request& r, juce::AudioBuffer<float>& audio,
+    renderer.start (req, specs, notes, useBuiltin, [this] (const LoopRenderer::Request& r, juce::AudioBuffer<float>& audio,
                                                double loopBeats, const juce::String& error)
     {
         dbg (juce::String::fromUTF8 ("rendu terminé : ") + juce::String (audio.getNumSamples()) + juce::String::fromUTF8 (" échantillons ") + error);

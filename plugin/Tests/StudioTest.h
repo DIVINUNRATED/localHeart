@@ -165,6 +165,28 @@ inline void flBridge (mixtest::Rig& r, LocalHeartEditor& ed, const std::function
     dir.getChildFile ("from-fl.json").deleteFile();
     dir.getChildFile ("to-fl.json").deleteFile();
 
+    // Sans rien régler : pas de script posé dans FL, et l'écart de tempo se voit et se règle d'un clic
+    {
+        juce::SharedResourcePointer<UiSettings> st;
+        juce::AudioBuffer<float> b (2, 512);
+        juce::MidiBuffer m;
+        p.processBlock (b, m);                      // FL donne son tempo
+        s.setSharedBpm (p.getHostBpm() + 17.0);
+        pump();
+        br.syncNow();
+        ed.getTopBar().animate();
+        auto& bar = ed.getTopBar();
+        check (! dir.getChildFile ("device_localHeart.py").existsAsFile() && ! dir.getChildFile ("to-fl.json").existsAsFile(), "FL : sans demande, aucun script MIDI installe");
+        const auto badge = bar.flTempoButton();
+        check (! badge.isEmpty() && badge.getY() >= bar.bpmField().getBottom(), "FL : tempo different -> rappel sous le BPM");
+        snapshot (bar, "LH_BAR_SNAPSHOT");
+        controltest::gesture (bar, { badge.getCentre() });
+        pump();
+        bar.animate();
+        check (std::abs (p.getTempo() - p.getHostBpm()) < 1.0e-6 && bar.flTempoButton().isEmpty(), "FL : un clic -> localHeart prend le tempo de FL, le rappel part");
+        st->setQuiet ("flLink", true);              // la suite teste le lien avancé
+    }
+
     // Le morceau : tempo 130, un hi-hat dans le pattern 1, un 2e pattern « Refrain » avec une note
     s.setSharedBpm (130.0);
     p.openTrack ("Hat");
@@ -332,19 +354,33 @@ inline void palette (LocalHeartEditor& ed, const std::function<void()>& pump)
 }
 
 // Carte son de test : 2 entrées en temps réel, 440 Hz à 0.5 à gauche, 220 Hz à 0.25 à droite (pas de vrai micro dans les tests)
+// Ce que fait la carte son de test (réglable entre deux ouvertures)
+struct FakeCard
+{
+    bool outputs = false, oneMic = false, silent = false, howl = false;
+    int block = 256;
+    double rate = 48000.0;
+    std::atomic<float> outRms { 0.0f };
+    std::atomic<int> opens { 0 };
+};
+inline FakeCard fakeCard;
+
 struct FakeInputDevice final : juce::AudioIODevice, juce::Thread
 {
     FakeInputDevice() : juce::AudioIODevice ("Micro de test", "Test"), juce::Thread ("entree de test") {}
     ~FakeInputDevice() override { stop(); }
-    juce::StringArray getOutputChannelNames() override        { return {}; }
+    juce::StringArray getOutputChannelNames() override        { return fakeCard.outputs ? juce::StringArray { "Sortie 1", "Sortie 2" } : juce::StringArray(); }
     juce::StringArray getInputChannelNames() override         { return { "Entree 1", "Entree 2" }; }
     juce::Array<double> getAvailableSampleRates() override    { return { 44100.0, 48000.0 }; }
     juce::Array<int> getAvailableBufferSizes() override       { return { 128, 256, 512 }; }
     int getDefaultBufferSize() override                       { return 256; }
-    juce::String open (const juce::BigInteger& ins, const juce::BigInteger&, double sr, int bs) override
+    juce::String open (const juce::BigInteger& ins, const juce::BigInteger& outs, double sr, int bs) override
     {
         active = ins;
         active.setRange (2, 62, false);
+        activeOut = fakeCard.outputs ? outs : juce::BigInteger();
+        activeOut.setRange (2, 62, false);
+        ++fakeCard.opens;
         rate = sr > 0.0 ? sr : 48000.0;
         block = bs > 0 ? bs : 256;
         opened = true;
@@ -368,13 +404,13 @@ struct FakeInputDevice final : juce::AudioIODevice, juce::Thread
     int getCurrentBufferSizeSamples() override                { return block; }
     double getCurrentSampleRate() override                    { return rate; }
     int getCurrentBitDepth() override                         { return 24; }
-    juce::BigInteger getActiveOutputChannels() const override { return {}; }
+    juce::BigInteger getActiveOutputChannels() const override { return activeOut; }
     juce::BigInteger getActiveInputChannels() const override  { return active; }
-    int getOutputLatencyInSamples() override                  { return 0; }
-    int getInputLatencyInSamples() override                   { return 64; }
+    int getOutputLatencyInSamples() override                  { return block + 32; }
+    int getInputLatencyInSamples() override                   { return block + 64; }
     void run() override
     {
-        juce::AudioBuffer<float> b (2, block);
+        juce::AudioBuffer<float> b (2, block), o (2, block);
         double next = juce::Time::getMillisecondCounterHiRes();
         while (! threadShouldExit())
         {
@@ -383,18 +419,23 @@ struct FakeInputDevice final : juce::AudioIODevice, juce::Thread
                 b.setSample (0, i, 0.5f * (float) std::sin (juce::MathConstants<double>::twoPi * 440.0 * (double) pos / rate));
                 b.setSample (1, i, 0.25f * (float) std::sin (juce::MathConstants<double>::twoPi * 220.0 * (double) pos / rate));
             }
+            if (fakeCard.oneMic) b.clear (1, 0, block);
+            if (fakeCard.silent) b.clear();
+            if (fakeCard.howl) for (int i = 0; i < block; ++i) b.setSample (0, i, (i & 16) != 0 ? 1.0f : -1.0f);
+            float* outs[2] { o.getWritePointer (0), o.getWritePointer (1) };
             const float* ins[2] {};
             int k = 0;
             for (int c = 0; c < 2; ++c) if (active[c]) ins[k++] = b.getReadPointer (c);
-            callback->audioDeviceIOCallbackWithContext (ins, k, nullptr, 0, block, {});
+            callback->audioDeviceIOCallbackWithContext (ins, k, outs, activeOut.countNumberOfSetBits(), block, {});
+            fakeCard.outRms = activeOut.isZero() ? 0.0f : juce::jmin (o.getRMSLevel (0, 0, block), o.getRMSLevel (1, 0, block));
             next += block * 1000.0 / rate;
             const double wait = next - juce::Time::getMillisecondCounterHiRes();
             if (wait > 1.0) juce::Thread::sleep ((int) wait);
         }
     }
-    juce::BigInteger active;
-    double rate = 48000.0;
-    int block = 256;
+    juce::BigInteger active, activeOut;
+    double rate = fakeCard.rate;
+    int block = fakeCard.block;
     juce::int64 pos = 0;
     bool opened = false;
     juce::AudioIODeviceCallback* callback = nullptr;
@@ -404,7 +445,7 @@ struct FakeInputType final : juce::AudioIODeviceType
 {
     FakeInputType() : juce::AudioIODeviceType ("Test") {}
     void scanForDevices() override {}
-    juce::StringArray getDeviceNames (bool inputs) const override { return inputs ? juce::StringArray { "Micro de test" } : juce::StringArray(); }
+    juce::StringArray getDeviceNames (bool inputs) const override { return inputs || fakeCard.outputs ? juce::StringArray { "Micro de test" } : juce::StringArray(); }
     int getDefaultDeviceIndex (bool) const override               { return 0; }
     int getIndexOfDevice (juce::AudioIODevice* d, bool asInput) const override { return d != nullptr && asInput ? 0 : -1; }
     bool hasSeparateInputsAndOutputs() const override             { return true; }
@@ -465,11 +506,9 @@ inline void audioInput (mixtest::Rig& r, LocalHeartEditor& ed, const std::functi
             if (w > 1.0) juce::Thread::sleep ((int) w);
         }
     };
-    page.monitorButton().triggerClick();
-    pump();
     float rms = 0.0f;
     renderReal (40, [&] (int i) { if (i >= 30) rms = juce::jmax (rms, buf.getRMSLevel (0, 0, 512)); });
-    check (ai.monitor.load() && rms > 0.12f && rms < 0.2f, "AUDIO : ecoute -> l'entree sort du plugin (rms " + juce::String (rms, 3) + ")");
+    check (ai.monitor.load() && ! ai.isDirect() && rms > 0.12f && rms < 0.2f, "AUDIO : on s'entend des l'ouverture, par FL (carte sans sortie) (rms " + juce::String (rms, 3) + ")");
     page.monitorButton().triggerClick();
     pump();
     renderReal (10, {});
@@ -597,6 +636,7 @@ inline void audioInput (mixtest::Rig& r, LocalHeartEditor& ed, const std::functi
 
 }
 #include "SamplerTest.h"
+#include "RecTest.h"
 namespace studiotest
 {
 inline int run (const std::function<void()>& pumpOnce)
@@ -629,23 +669,11 @@ inline int run (const std::function<void()>& pumpOnce)
     std::cout << "--- entree audio" << std::endl;
     audioInput (*r, *ed, pump);
 
+    std::cout << "--- REC" << std::endl;
+    rectest::run (*r, *ed, pump);
+
     std::cout << "--- sampler" << std::endl;
     sampler (*r, *ed, pump);
-
-    // Sound Design : capture (rendu des modules)
-    if (juce::SystemStats::getEnvironmentVariable ("LH_SOUND_SNAPSHOT", {}).isNotEmpty())
-    {
-        ed->showWindow ("sound");
-        for (int i = 0; i < 30; ++i) pump();
-        snapshot (ed->getSoundPage(), "LH_SOUND_SNAPSHOT");
-        if (const auto studio = juce::SystemStats::getEnvironmentVariable ("LH_STUDIO_SNAPSHOT", {}); studio.isNotEmpty())
-        {
-            r->lh.setPatch (lh::mod::Patch::makePreset (5));      // les appareils « studio »
-            ed->getSoundPage().open();
-            for (int i = 0; i < 30; ++i) pump();
-            snapshot (ed->getSoundPage(), "LH_STUDIO_SNAPSHOT");
-        }
-    }
 
     p.editorBeingDeleted (edp.get());
     edp.reset();

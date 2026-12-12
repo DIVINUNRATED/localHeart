@@ -8,8 +8,8 @@ using icons::u8;
 FlLinkPage::FlLinkPage (LocalHeartProcessor& p) : proc (p)
 {
     const char* labels[] = {
-        "Lien avec FL Studio",
-        "Tempo : celui de localHeart va dans FL (et un tempo changé dans FL revient ici)",
+        "Lien avancé par script (facultatif : demande un réglage dans FL)",
+        "Tempo : celui de localHeart va dans FL",
         "Patterns : créés, nommés, colorés et choisis dans FL comme ici",
         "Notes : en pas dans le channel FL qui a le nom de la piste",
         "Pendant la lecture de FL, une piste liée est jouée par FL (localHeart la coupe chez toi)",
@@ -18,7 +18,7 @@ FlLinkPage::FlLinkPage (LocalHeartProcessor& p) : proc (p)
     {
         auto& o = options[i];
         o.btn.setButtonText (u8 (labels[i]));
-        o.btn.setToggleState (ui->getBool (o.key, true), juce::dontSendNotification);
+        o.btn.setToggleState (lh::FlBridge::option (o.key), juce::dontSendNotification);
         const juce::String key (o.key);
         o.btn.onClick = [this, key, &o] { ui->setQuiet (key, o.btn.getToggleState()); proc.getFlBridge().syncNow(); sync(); };
         addAndMakeVisible (o.btn);
@@ -38,7 +38,7 @@ void FlLinkPage::timerCallback() { sync(); }
 
 void FlLinkPage::sync()
 {
-    for (auto& o : options) o.btn.setToggleState (ui->getBool (o.key, true), juce::dontSendNotification);
+    for (auto& o : options) o.btn.setToggleState (lh::FlBridge::option (o.key), juce::dontSendNotification);
     const bool on = options[0].btn.getToggleState();
     for (size_t i = 1; i < options.size(); ++i) options[i].btn.setEnabled (on);
     const auto sig = statusLines().joinIntoString ("\n");
@@ -49,7 +49,14 @@ juce::StringArray FlLinkPage::statusLines() const
 {
     const auto st = proc.getFlBridge().getStatus();
     juce::StringArray l;
-    if (! st.enabled) { l.add (u8 ("Lien coupé.")); return l; }
+    if (! st.enabled)
+    {
+        l.add (u8 ("✓ Rien à régler : localHeart suit la lecture, la position et le tempo de FL tout seul."));
+        if (proc.knowsHostBpm())
+            l.add (u8 ("Tempo de FL : ") + juce::String (proc.getHostBpm(), 2) + u8 (" BPM, tempo de localHeart : ") + juce::String (proc.getTempo(), 2) + " BPM");
+        l.add (u8 ("Si les deux tempos diffèrent, « FL » s'affiche sous le BPM en haut : clic = prendre celui de FL."));
+        return l;
+    }
     if (! st.flFound) { l.add (u8 ("✗ FL Studio n'a pas encore été lancé sur cet ordinateur (pas de dossier de réglages).")); return l; }
     l.add (st.scriptInstalled ? u8 ("✓ Script « localHeart » installé dans FL") : u8 ("✗ Script pas encore installé"));
    #if JUCE_MAC
@@ -97,6 +104,11 @@ void FlLinkPage::paint (juce::Graphics& g)
     }
 
     juce::String help;
+    if (! lh::FlBridge::option ("flLink"))
+        help << u8 ("Le lien avancé recopie aussi les patterns et les notes dans le projet FL. Il passe par un script que FL oblige à "
+                    "activer une fois à la main dans ses réglages MIDI. Sans lui tout marche : tes pistes jouent dans FL par localHeart.\n\n");
+    else
+    {
    #if JUCE_MAC
     help << u8 ("ACTIVER LE SCRIPT (une fois) : dans FL, Options > MIDI settings. Dans « Input », choisis « localHeart », "
                 "mets « Controller type » sur « localHeart (user) » et clique « Enable ». FL le garde ensuite.\n\n");
@@ -108,6 +120,7 @@ void FlLinkPage::paint (juce::Graphics& g)
                 "depuis le channel rack de localHeart vers celui de FL : pour une piste sampler, c'est son son qui part "
                 "(FL crée le channel avec le même nom) ; sinon, un fichier MIDI. Le lien se fait tout seul ensuite, "
                 "et les notes posées ici apparaissent en pas dans le pattern FL.");
+    }
     g.setColour (dim);
     g.setFont (font (12.5f));
     g.drawFittedText (help, helpArea, juce::Justification::topLeft, 14, 0.9f);

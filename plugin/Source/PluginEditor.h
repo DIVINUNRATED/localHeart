@@ -10,9 +10,9 @@
 #include "RollPanel.h"
 #include "InstrumentPanel.h"
 #include "SettingsPanel.h"
-#include "SoundDesign.h"
 #include "MixerView.h"
 #include "BrowserView.h"
+#include "RecPanel.h"
 #include "Cursors.h"
 
 //==============================================================================
@@ -21,9 +21,33 @@
 class EditorRoot : public juce::Component,
                    public juce::DragAndDropContainer,
                    public juce::DragAndDropTarget,
-                   public juce::FileDragAndDropTarget
+                   public juce::FileDragAndDropTarget,
+                   private juce::FocusChangeListener
 {
 public:
+    EditorRoot()                { addMouseListener (this, true); juce::Desktop::getInstance().addFocusChangeListener (this); }
+    ~EditorRoot() override      { juce::Desktop::getInstance().removeFocusChangeListener (this); removeMouseListener (this); }
+
+    // Le clavier va aux raccourcis (Espace, R, F5…), sauf si on a cliqué dans un champ de texte.
+    // Sans ça, JUCE donne le clavier au premier champ trouvé (le BPM) dès qu'on clique sur un bouton.
+    struct NoDefaultFocus final : juce::ComponentTraverser
+    {
+        juce::Component* getDefaultComponent (juce::Component*) override    { return nullptr; }
+        juce::Component* getNextComponent (juce::Component*) override       { return nullptr; }
+        juce::Component* getPreviousComponent (juce::Component*) override   { return nullptr; }
+        std::vector<juce::Component*> getAllComponents (juce::Component*) override { return {}; }
+    };
+    std::unique_ptr<juce::ComponentTraverser> createKeyboardFocusTraverser() override { return std::make_unique<NoDefaultFocus>(); }
+
+    /** Un clic ailleurs sort du champ de texte en cours (appelé pour tous les clics dans la fenêtre) */
+    void mouseDown (const juce::MouseEvent& e) override
+    {
+        auto* f = dynamic_cast<juce::TextEditor*> (juce::Component::getCurrentlyFocusedComponent());
+        if (f == nullptr || ! isParentOf (f) || e.eventComponent == f || f->isParentOf (e.eventComponent)) return;
+        if (focusTime > e.eventTime) return;                  // champ ouvert par ce clic lui-même (renommer…)
+        grabKeyboardFocus();
+    }
+
     std::function<void (juce::Graphics&)> onPaint, onPaintOver;
     std::function<void()> onResized;
     std::function<bool (const juce::KeyPress&)> onKey;
@@ -40,11 +64,15 @@ public:
     void filesDropped (const juce::StringArray& f, int x, int y) override { if (fileDrop) fileDrop (f, x, y); }
     bool isInterestedInDragSource (const SourceDetails& d) override { return dragInterest != nullptr && dragInterest (d); }
     void itemDropped (const SourceDetails& d) override            { if (dragDrop) dragDrop (d); }
+
+private:
+    void globalFocusChanged (juce::Component*) override           { focusTime = juce::Time::getCurrentTime(); }
+    juce::Time focusTime;
 };
 
 //==============================================================================
 // Fenêtre principale : barre du haut (fichier, transport, patterns…), espace de travail
-// avec des fenêtres déplaçables (playlist, channel rack, piano roll, instrument, sound design,
+// avec des fenêtres déplaçables (playlist, channel rack, piano roll, instrument,
 // paramètres) et barre de collaboration en bas.
 class LocalHeartEditor : public juce::AudioProcessorEditor,
                          public juce::DragAndDropTarget,
@@ -80,9 +108,12 @@ public:
     PlaylistView& getPlaylist()        { return playlist; }
     ChannelRackView& getChannelRack()  { return rack; }
     MixerView& getMixerView()          { return mixerView; }
-    SoundDesignPage& getSoundPage()    { return soundPage; }
     BrowserView& getBrowser()          { return browserView; }
     SettingsPanel& getSettings()       { return settings; }
+    RecPanel& getRecPanel()            { return recPanel; }
+    TopBar& getTopBar()                { return topBar; }
+    /** Touche R, bouton REC : ouvre la fenêtre REC et arme le micro ; re-appui : éteint */
+    void toggleRec();
     RemoteCursors& getCursors()        { return cursors; }
 
     // Fichier
@@ -125,14 +156,15 @@ private:
     ChannelRackView rack;
     RollPanel rollPanel;
     InstrumentPanel instPanel;
-    SoundDesignPage soundPage;
     SettingsPanel settings;
     MixerView mixerView;
     BrowserView browserView;
-    PanelWindow playlistWin, rackWin, rollWin, instWin, soundWin, settingsWin, mixerWin, browserWin;
+    RecPanel recPanel;
+    PanelWindow playlistWin, rackWin, rollWin, instWin, settingsWin, mixerWin, browserWin, recWin;
     RemoteCursors cursors { proc, root, workspace, rollPanel, playlist };     // les souris des autres, au-dessus de tout
     std::unique_ptr<juce::FileChooser> chooser;
     bool needsRefresh = false;
+    bool recOwnsInput = false;             // micro ouvert par REC : refermé avec la fenêtre REC
     int ticks = 0;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (LocalHeartEditor)

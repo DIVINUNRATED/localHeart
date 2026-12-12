@@ -15,6 +15,7 @@ public:
 
     SharedPianoRoll roll;
     RulerBar ruler;
+    int lastRulerX = -1000;
     EventLane lane;
     RollViewport viewport;
     ToolbarStrip toolbar;

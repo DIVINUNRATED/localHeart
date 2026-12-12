@@ -489,7 +489,7 @@ void MixerView::paint (juce::Graphics& g)
         for (int pos = 1; pos <= total; ++pos)
         {
             const auto r = positionBounds (pos);
-            if (r.getRight() < masterW || r.getX() > sa.getRight()) continue;
+            if (r.getRight() < masterW || r.getX() > sa.getRight() || ! g.clipRegionIntersects (r)) continue;
             paintStrip (g, pos < (int) order.size() ? order[(size_t) pos] : -1, r, pos);
         }
         // Insert glissé : où il va arriver
@@ -503,11 +503,11 @@ void MixerView::paint (juce::Graphics& g)
     juce::ColourGradient gap (juce::Colours::black, (float) masterW, 0.0f, recessCol, (float) masterW + 4.0f, 0.0f, false);
     g.setGradientFill (gap);
     g.fillRect (masterW, 0, 4, sa.getHeight());
-    paintScale (g);
-    paintStrip (g, 0, stripBounds (0), 0);
+    if (g.clipRegionIntersects ({ 0, 0, scaleW, sa.getHeight() })) paintScale (g);
+    if (g.clipRegionIntersects (stripBounds (0))) paintStrip (g, 0, stripBounds (0), 0);
     g.setColour (panel);
     g.fillRect (0, sa.getBottom(), masterW + 4, barH);
-    paintFxColumn (g);
+    if (g.clipRegionIntersects (fxArea())) paintFxColumn (g);
 }
 
 void MixerView::paintScale (juce::Graphics& g)
@@ -546,6 +546,9 @@ void MixerView::paintStrip (juce::Graphics& g, int idx, juce::Rectangle<int> r, 
     const bool over = empty ? ((hover.zone == Zone::add || hover.zone == Zone::addRoute) && hover.pos == number) : hover.idx == idx && ! fxArea().contains (getMouseXYRelative());
     auto hot = [&] (Zone z) { return ! empty && ((drag.zone == z && drag.idx == idx) || (hover.zone == z && hover.idx == idx)); };
 
+    // Pendant la lecture, seuls les vu-mètres bougent : on ne redessine que ce qui touche la zone demandée
+    auto touched = [&g] (juce::Rectangle<int> z) { return g.clipRegionIntersects (z.expanded (4)); };
+
     // Corps : métal sombre, biseauté
     {
         const auto body = r.toFloat();
@@ -561,6 +564,7 @@ void MixerView::paintStrip (juce::Graphics& g, int idx, juce::Rectangle<int> r, 
     }
 
     // Numéro
+    if (touched (l.num))
     {
         auto nb = l.num.reduced (4, 2);
         g.setColour (recessCol);
@@ -573,7 +577,7 @@ void MixerView::paintStrip (juce::Graphics& g, int idx, juce::Rectangle<int> r, 
     }
 
     // Voyant : allumé = l'insert joue ; à côté, le solo
-    if (idx != 0)
+    if (idx != 0 && touched (l.mute.getUnion (l.solo)))
     {
         roundLed (g, l.mute.toFloat().getCentre(), 4.5f, ledGreen, ! x.muted && ! empty);
         const auto sb = l.solo.toFloat().withSizeKeepingCentre (juce::jmin (16.0f, (float) l.solo.getWidth()), 12.0f);
@@ -584,6 +588,7 @@ void MixerView::paintStrip (juce::Graphics& g, int idx, juce::Rectangle<int> r, 
     }
 
     // Nom, écrit à la verticale
+    if (touched (l.name))
     {
         const auto nr = l.name.toFloat();
         g.setColour (col.withAlpha (sel ? 0.5f : (empty ? 0.05f : 0.2f)));
@@ -613,10 +618,11 @@ void MixerView::paintStrip (juce::Graphics& g, int idx, juce::Rectangle<int> r, 
     }
 
     // Pan, séparation stéréo
-    knobs::draw (g, l.pan.toFloat().withSizeKeepingCentre (24.0f, 24.0f), (x.pan + 1.0f) * 0.5f, true, empty ? faint : text, hot (Zone::pan));
-    knobs::draw (g, l.sep.toFloat().withSizeKeepingCentre (24.0f, 24.0f), (x.sep + 1.0f) * 0.5f, true, empty ? faint : ivory, hot (Zone::sep));
+    if (touched (l.pan)) knobs::draw (g, l.pan.toFloat().withSizeKeepingCentre (24.0f, 24.0f), (x.pan + 1.0f) * 0.5f, true, empty ? faint : text, hot (Zone::pan));
+    if (touched (l.sep)) knobs::draw (g, l.sep.toFloat().withSizeKeepingCentre (24.0f, 24.0f), (x.sep + 1.0f) * 0.5f, true, empty ? faint : ivory, hot (Zone::sep));
 
     // Polarité (Ø) et gauche / droite (⇄)
+    if (touched (l.phase.getUnion (l.swap)))
     {
         const auto pb = l.phase.toFloat(), sw = l.swap.toFloat();
         smallKey (g, pb, x.phase, warn, hot (Zone::phase));
@@ -717,7 +723,7 @@ void MixerView::paintStrip (juce::Graphics& g, int idx, juce::Rectangle<int> r, 
     }
 
     // Routage : l'insert choisi envoie-t-il ici ? (flèche, et le niveau de l'envoi au-dessus)
-    if (selected != 0 && idx != selected)
+    if (selected != 0 && idx != selected && touched (l.route.getUnion (l.send.withTrimmedTop (-16))))
     {
         auto* src = session.findInsert (selected);
         const auto it = src != nullptr && ! empty ? src->sends.find (idx) : std::map<int, lh::Send>::const_iterator();
@@ -1014,20 +1020,25 @@ void MixerView::paintFxColumn (juce::Graphics& g)
 void MixerView::timerCallback()
 {
     const double now = juce::Time::getMillisecondCounterHiRes();
+    const bool showing = isShowing();
     for (auto& [idx, in] : session.getInserts())
     {
         auto& m = meters[(size_t) idx];
         bool changed = false;
+        auto shownAt = [] (float gain) { return gain > 0.0f ? juce::roundToInt (posOfGain (gain) * 400.0f) : -1; };
         for (int c = 0; c < 2; ++c)
         {
             const float p = mixer.takePeak (idx, c);
             const float next = juce::jmax (p, m.level[c] * 0.8f);
-            if (std::abs (next - m.level[c]) > 1.0e-5f) changed = true;
+            if (shownAt (next) != shownAt (m.level[c])) changed = true;          // même pixel : rien à redessiner
             m.level[c] = next < 1.0e-5f ? 0.0f : next;
             if (p >= m.hold[c]) { m.hold[c] = p; m.holdAt[c] = now; }
             else if (now - m.holdAt[c] > 1500.0 && m.hold[c] > 0.0f) { m.hold[c] = m.hold[c] * 0.85f < 1.0e-4f ? 0.0f : m.hold[c] * 0.85f; changed = true; }
         }
-        if (changed && isShowing()) repaint (meterBounds (idx).expanded (2, 8));
+        if (! changed || ! showing) continue;
+        // Seulement la partie visible : une tranche défilée hors de l'écran passerait sous la colonne d'effets
+        const auto seen = idx == 0 ? stripsArea() : stripsArea().withTrimmedLeft (masterW + 4);
+        if (const auto z = meterBounds (idx).expanded (2, 8).getIntersection (seen); ! z.isEmpty()) repaint (z);
     }
 }
 

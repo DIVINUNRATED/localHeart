@@ -6,7 +6,6 @@
 #include "NoteSequencer.h"
 #include "LoopRenderer.h"
 #include "BuiltinSynth.h"
-#include "Modular.h"
 #include "LiveCodec.h"
 
 namespace lh
@@ -29,7 +28,7 @@ struct EngineHost
     virtual void engineChanged (TrackEngine&) = 0;
 };
 
-// Moteur son d'UNE piste : notes, rack de plugins, synthé, volume, son reçu des autres.
+// Moteur son d'UNE piste : notes, rack de plugins, volume, son reçu des autres.
 // Chaque piste de la room a le sien, et elles jouent toutes en même temps.
 class TrackEngine : public TrackListener
 {
@@ -55,6 +54,8 @@ public:
     void releaseResources();
 
     //== Thread message ===========================================================
+    /** Envoie le son en direct à ceux qui n'ont pas le plugin (appelé souvent : c'est du retard en moins) */
+    void sendStream();
     void tick();
     /** Change le nom de la piste sans recharger ses plugins. */
     void rename (const juce::String& newId)      { id = newId; }
@@ -66,13 +67,6 @@ public:
     bool isBusy() const                           { return renderer.isBusy(); }
 
     Track& track()                                { return session.ensureTrack (id); }
-
-    mod::Engine modular;
-    mod::Patch getPatch();
-    void setPatch (const mod::Patch&);
-    bool isSynthActive();
-    void useSynthPreset (int index);
-    void useBuiltinPiano();
 
     void loadPlugin (int slot, const juce::PluginDescription&);
     void addPlugin (const juce::PluginDescription&);
@@ -110,7 +104,7 @@ public:
     void renderData (const juce::var& header, const char* pcm, size_t bytes) override;
     void rendererInfo (const juce::String& userId, const juce::String& userName) override;
     void sessionOnline() override                 { updateAvailability (true); }
-    void flushOutgoing() override                 { flushPatch(); flushParams(); }
+    void flushOutgoing() override                 { flushParams(); }
     void captureStates (Track&) override;
 
 private:
@@ -141,10 +135,7 @@ private:
     void playRemote (juce::AudioBuffer<float>&, int numSamples, double ppq, double bpm);
     void applyMix (juce::AudioBuffer<float>&, int numSamples);
     void takeEvents (int numSamples, juce::MidiBuffer&);
-    void applyPatchToEngine();
-    void flushPatch();
     void flushParams();
-    void sendStream();
 
     EngineHost& host;
     Session& session;
@@ -196,12 +187,6 @@ private:
     StreamPlayer streamIn;
     juce::String streamFrom;
     juce::uint32 streamFromMs = 0;
-
-    // Rack modulaire
-    juce::String patchToSend;
-    juce::uint32 lastPatchSend = 0;
-    bool modularPrepared = false;
-    std::atomic<bool> needPatchRebuild { false };
 
     // Thread audio
     BuiltinSynth builtin;

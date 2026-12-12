@@ -19,7 +19,7 @@ Bosser à plusieurs sur les mêmes pistes, chacun dans son FL Studio, en direct.
 
 ## Ce que ça fait
 
-- **Un mini-studio façon FL, partagé** : barre du haut (Fichier, transport, BPM, métronome, pattern, compteur, mode PAT / SONG), **Browser**, **Channel rack** avec séquenceur pas à pas, **Piano roll**, **Playlist**, **Mixer**, fenêtre **Instrument**, **Sound design** et **Paramètres**. Chaque fenêtre se déplace, se redimensionne et se ferme ; la disposition est gardée.
+- **Un mini-studio façon FL, partagé** : barre du haut (Fichier, transport, BPM, métronome, pattern, compteur, mode PAT / SONG), **Browser**, **Channel rack** avec séquenceur pas à pas, **Piano roll**, **Playlist**, **Mixer**, fenêtre **Instrument** et **Paramètres**. Chaque fenêtre se déplace, se redimensionne et se ferme ; la disposition est gardée.
 - **Patterns** : autant que tu veux (`+`, menu du nom, molette sur le nom). Ils n'ont **pas de limite de longueur** : un pattern dure jusqu'à sa dernière note, arrondi à la mesure.
 - **Playlist** : glisse un pattern de la liste vers une piste pour poser un clip. Les clips montrent les notes du pattern. Mode **SONG** = la playlist joue ; mode **PAT** = le pattern en cours tourne en boucle.
 - **Tout est partagé** : notes, patterns, playlist, couleurs des pistes, rack, BPM. On voit **la souris de l'autre**, avec son nom.
@@ -50,7 +50,8 @@ Bosser à plusieurs sur les mêmes pistes, chacun dans son FL Studio, en direct.
 
 | Action | Raccourci |
 |---|---|
-| Lecture / stop | Espace |
+| Lecture / stop | Espace (même avec le curseur dans le BPM : la valeur est prise, puis ça joue) |
+| Enregistrer le micro | R (ouvre la fenêtre REC et arme l'enregistrement), puis Espace |
 | Annuler / rétablir | Ctrl/Cmd + Z, Ctrl/Cmd + Y (ou Ctrl/Cmd + Maj + Z) |
 | Nouveau / ouvrir / enregistrer / enregistrer sous | Ctrl/Cmd + N / O / S / Maj + S |
 | Playlist / Channel rack / Piano roll / Instrument / Mixer | F5 / F6 / F7 / F8 / F9 |
@@ -87,22 +88,7 @@ Chaque piste a un rack de **jusqu'à 64 plugins** :
 - **Instruments** (« + Instrument ») : autant que tu veux, joués **en parallèle** sur les mêmes notes (couches).
 - **Effets** (« + Effet ») : autant que tu veux, appliqués **en série** sur l'ensemble, dans l'ordre de la liste.
 - Clic sur le nom d'un plugin = le remplacer ; « Ouvrir » = son interface ; « × » = le retirer.
-- Le synthé localHeart se superpose aux instruments ; sans instrument ni synthé, c'est le piano intégré qui joue.
-
-## Synthé localHeart
-
-Dans le rack, **+ Instrument** : « Piano intégré » ou « Synthé localHeart » (presets Départ, Basse, Pad, Lead, Pluck).
-Quand le synthé joue, 4 potards rapides apparaissent sous l'instrument (Cutoff, Réso, Attaque, Release) ; « Ouvrir » ouvre le Sound Design.
-
-## Sound design (les ailes)
-
-Clique sur les **ailes** à droite des outils : une page « rack modulaire » s'ouvre.
-
-- 13 modules : KEYS (tes notes), VCO, NOISE, LFO, ENV (ADSR), VCF (filtre), VCA, MIXER, TAPE (saturation), DELAY, REVERB, SCOPE, OUTPUT.
-- **Câbles** : glisse d'une prise à une autre (sortie orange vers entrée). Glisse depuis une entrée branchée pour reprendre le câble ; clic droit sur une prise pour la débrancher. Plusieurs câbles dans une entrée s'additionnent ; les boucles de feedback sont possibles.
-- **Potards** : glisser vers le haut / bas (Maj = précis), double-clic = valeur de départ. Les modules se déplacent par leur en-tête ; clic droit = dupliquer / supprimer.
-- 10 appareils « studio » illustrés : **TAPE** (écho à bande, bobines qui tournent), **SEQ-8** (séquenceur 8 pas calé sur FL), **SPECTRA** (bitcrusher), **COMP** (compresseur à vumètre), **XY** (pad : déplace le point rouge), **QUANT** (cale sur une gamme), **FX-467** (chorus / flanger / phaser), **CONSOLE** (4 voies à faders), **AMP** (ampli stéréo à 2 vumètres), **HE-1** (synthé mono complet, joue tes notes sans câble). Preset **Studio** : tout branché d'un coup.
-- Le patch **remplace le piano intégré** de la piste (pad ACTIF pour le couper) et il est **partagé avec la room**.
+- Sans instrument, c'est le piano intégré qui joue.
 
 ## Rooms
 
@@ -117,6 +103,27 @@ Clique sur les **ailes** à droite des outils : une page « rack modulaire » s'
 - **LIVE** : tu entends en direct les notes que les autres essaient, ce qu'ils jouent au clavier, et leur lecture quand ton FL est à l'arrêt. S'il te manque le plugin, c'est leur vrai son qui arrive.
 - **LOCK IN** : chacun de son côté. Tes modifs restent chez toi et celles des autres attendent. Re-clique pour revenir : tu partages ton travail (tout est réuni) ou tu le jettes. Si vous avez changé la même note, c'est la version de celui qui revient qui gagne.
 - **Clic droit sur le nom d'une piste** : la renommer, changer sa couleur, la supprimer pour tout le monde. **Fichier → Exporter MIDI** : le pattern ou tout le morceau.
+
+### Enregistrer sa voix
+
+1. Touche **R** (ou le bouton REC) : la fenêtre **REC : MICRO** s'ouvre, le micro aussi, et REC est armé.
+2. **Espace** : ça joue et ça enregistre. **Espace** encore : la prise se pose toute seule dans la playlist, calée sur le morceau, et REC s'éteint.
+3. **M'entendre** : ton retour. Par défaut, il va du micro à la sortie de la même carte son sans passer par FL (« Direct ») ; la fenêtre affiche le retard réel. **Par FL** : avec les effets de l'insert choisi, un peu plus tard.
+
+- Un micro branché sur une seule entrée s'entend au milieu, pas d'un seul côté.
+- Mets un casque : avec des enceintes, le micro reprend leur son. Si ça siffle (larsen), le retour se coupe tout seul.
+- Retour encore trop tardif ? Baisse le tampon de la carte son : *Options → Audio settings* dans FL, **128 échantillons**. Pour un retour à 0 ms, allume **Direct Monitor** sur ta carte si elle en a un, et décoche **M'entendre**.
+
+### Réseau
+
+- Le bas de la fenêtre affiche l'aller-retour avec le serveur, en ms. Tes propres gestes sont immédiats : le réseau ne retarde que ce que les autres voient.
+- Le plugin reconnaît un serveur qui tourne sur le même ordinateur et lui parle en direct, sans passer par Internet.
+
+### Tempo et FL Studio
+
+Rien à régler : localHeart suit la lecture, la position et le tempo de FL. Un tempo changé dans FL va à toute la room. FL ne laisse aucun plugin changer **son** tempo : si la room en a un autre, **FL 130** s'affiche sous le BPM ; clique dessus pour prendre celui de FL, ou tape celui de la room dans FL.
+
+*Facultatif* : Paramètres → FL STUDIO → **Lien avancé par script** recopie aussi le tempo, les patterns et les pas dans le projet FL. C'est le seul cas où FL demande un réglage MIDI.
 
 ### Mettre une piste dans un pattern de FL
 

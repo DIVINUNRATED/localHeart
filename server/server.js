@@ -16,6 +16,7 @@ const SLOT_COUNT = 64; // rack : instruments (en parallèle) + effets (en série
 const MAX_INSERTS = 100, FX_SLOTS = 16; // mixer : Master (0) + inserts, effets par insert
 const SAMPLE_DIR = path.join(DATA_DIR, 'samples');      // samples partagés (par empreinte du fichier)
 const MAX_SAMPLE = 64 * 1024 * 1024;
+const SERVER_ID = require('crypto').randomBytes(8).toString('hex'); // change à chaque lancement
 
 fs.mkdirSync(DATA_DIR, { recursive: true });
 
@@ -307,9 +308,13 @@ function broadcastNeeds(room, track) {
 
 // --- Serveur ----------------------------------------------------------------
 const httpServer = http.createServer((req, res) => {
-  const summary = [...rooms.values()].map(r => ({ room: r.code, users: [...r.users.values()].map(u => u.name), tracks: Object.keys(r.tracks) }));
+  // « id » : pour qu'un plugin sur cette même machine reconnaisse son serveur et lui parle sans passer par Internet.
+  // Les codes des rooms et les noms ne sont donnés qu'à cette machine, pas aux visiteurs du tunnel.
+  const outside = req.headers['x-forwarded-for'] !== undefined;
+  const summary = outside ? rooms.size
+    : [...rooms.values()].map(r => ({ room: r.code, users: [...r.users.values()].map(u => u.name), tracks: Object.keys(r.tracks) }));
   res.writeHead(200, { 'content-type': 'application/json; charset=utf-8' });
-  res.end(JSON.stringify({ app: 'localHeart', ok: true, rooms: summary }, null, 2));
+  res.end(JSON.stringify({ app: 'localHeart', id: SERVER_ID, ok: true, rooms: summary }, null, 2));
 });
 
 const wss = new WebSocketServer({ server: httpServer, maxPayload: 128 * 1024 * 1024 });
@@ -349,6 +354,8 @@ wss.on('connection', (ws, req) => {
 
     let msg;
     try { msg = JSON.parse(data.toString('utf8')); } catch (_) { return; }
+
+    if (msg.t === 'ping') { if (ws.readyState === 1) ws.send('{"t":"pong"}'); return; }   // mesure du réseau
 
     if (msg.t === 'create' || msg.t === 'join') {
       if (room) return;

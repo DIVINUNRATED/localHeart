@@ -16,7 +16,7 @@ public:
     void visibilityChanged() override;
 
     /** Ouvre / ferme l'entrée comme le bouton (tests) */
-    void setInputOn (bool);
+    void setInputOn (bool, bool remember = true);
     juce::ToggleButton& inputButton()           { return enable; }
     juce::ToggleButton& monitorButton()         { return monitorBtn; }
     juce::ToggleButton& armButton()             { return armBtn; }

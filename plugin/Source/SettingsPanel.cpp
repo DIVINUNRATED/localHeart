@@ -27,6 +27,7 @@ const juce::StringArray& SettingsPanel::shortcutList()
         u8"Ctrl/Cmd + Q|Quantize (piano roll)",
         u8"Page haut / Page bas|Zoom avant / arrière",
         u8"Espace|Lecture / stop",
+        u8"R|Enregistrer : ouvre le micro et l'arme, puis Espace",
         u8"Alt/Option + N|Grille magnétique on / off",
         u8"Alt/Option + A|Arpégiateur (piano roll)",
         u8"Alt/Option + R|Randomiseur (piano roll)",

@@ -39,7 +39,7 @@ LoopRenderer::~LoopRenderer()
 }
 
 bool LoopRenderer::start (const Request& req, const std::vector<SlotSpec>& slots,
-                          const NoteSnapshot& notes, bool builtinInstrument, const juce::String& patchJson, Done done)
+                          const NoteSnapshot& notes, bool builtinInstrument, Done done)
 {
     if (busy) return false;
     if (worker.joinable()) worker.join();
@@ -76,13 +76,10 @@ bool LoopRenderer::start (const Request& req, const std::vector<SlotSpec>& slots
     auto aliveFlag = alive;
     auto* self = this;
 
-    worker = std::thread ([self, aliveFlag, instances, flags, req, notes, done, blockSize, builtinInstrument, patchJson]
+    worker = std::thread ([self, aliveFlag, instances, flags, req, notes, done, blockSize, builtinInstrument]
     {
         BuiltinSynth keys;
         keys.prepare (req.sampleRate);
-        mod::Engine modular;
-        modular.prepare (req.sampleRate);
-        if (patchJson.isNotEmpty()) modular.setPatch (mod::Patch::fromJson (patchJson));
         OfflinePlayHead head;
         head.bpm = req.bpm;
 
@@ -115,11 +112,8 @@ bool LoopRenderer::start (const Request& req, const std::vector<SlotSpec>& slots
             seq.process (&notes, true, head.ppq, req.bpm, req.sampleRate, n, midi);
 
             work.clear();
-            // Sons intégrés : synthé (s'il est actif), sinon piano quand il n'y a aucun instrument
-            modular.setTransport (true, head.ppq, req.bpm);
-            if (modular.isActive())
-                modular.render (work.getWritePointer (0), work.getWritePointer (1), n, midi);
-            else if (builtinInstrument)
+            // Piano intégré quand il n'y a aucun instrument
+            if (builtinInstrument)
             {
                 juce::AudioBuffer<float> v2 (work.getArrayOfWritePointers(), 2, n);
                 keys.render (v2, midi, n);

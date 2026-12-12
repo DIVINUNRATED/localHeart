@@ -13,8 +13,11 @@ TopBar::TopBar (LocalHeartProcessor& p) : proc (p)
     bpmEdit.setIndents (0, 0);
     bpmEdit.setInputRestrictions (6, "0123456789.");
     restyle();
-    bpmEdit.setTooltip (u8 ("Tempo commun de la room (Entrée pour l'envoyer) · molette pour l'ajuster"));
-    bpmEdit.onReturnKey = [this] { applyBpm(); bpmEdit.unfocusAllComponents(); };
+    bpmEdit.setTooltip (u8 ("Tempo commun de la room (Entrée pour l'envoyer). Un tempo changé dans FL arrive ici tout seul."));
+    auto leave = [this] { if (auto* p = getParentComponent()) p->grabKeyboardFocus(); else bpmEdit.unfocusAllComponents(); };
+    bpmEdit.onReturnKey = [this, leave] { applyBpm(); leave(); };
+    bpmEdit.onEscapeKey = [this, leave] { bpmEdit.setText (juce::String (proc.getTempo(), 2), false); leave(); };
+    bpmEdit.onSpace = [this, leave] { applyBpm(); leave(); proc.togglePlay(); };
     bpmEdit.onFocusLost = [this] { applyBpm(); };
     addAndMakeVisible (bpmEdit);
     refresh();
@@ -36,45 +39,30 @@ void TopBar::applyBpm()
     if (v >= 20.0 && v <= 999.0 && std::abs (v - proc.getTempo()) > 1.0e-3)
     {
         s.setSharedBpm (v);
-        const auto st = proc.getFlBridge().getStatus();
-        if (lh::FlBridge::option ("flTempo") && st.flFound && ! st.alive && ! flHintShown)
-            showFlHint();
     }
     refresh();
 }
 
-void TopBar::showFlHint()
+bool TopBar::flDiffers() const
 {
-    auto* top = getTopLevelComponent();
-    if (top == nullptr || ! isShowing()) return;
-    flHintShown = true;
-    flHint = std::make_unique<juce::BubbleMessageComponent> (400);
-    top->addChildComponent (*flHint);
-    juce::AttributedString t;
-    t.setJustification (juce::Justification::centredLeft);
-   #if JUCE_WINDOWS
-    t.append (u8 ("FL ne suit pas encore ce tempo.\nDans loopMIDI : un port nommé « localHeart ».\nPuis dans FL : Options > Réglages MIDI, entrée « localHeart »,\ntype « localHeart (user) », Enable.\nEnsuite le tempo se règle des deux côtés."),
-              juce::FontOptions (14.0f), juce::Colours::white);
-   #else
-    t.append (u8 ("FL ne suit pas encore ce tempo.\nDans FL : Options > Réglages MIDI, entrée « localHeart »,\ntype « localHeart (user) », puis Enable.\nEnsuite le tempo se règle des deux côtés."),
-              juce::FontOptions (14.0f), juce::Colours::white);
-   #endif
-    flHint->setColour (juce::BubbleComponent::backgroundColourId, juce::Colour (0xf0201830));
-    flHint->setColour (juce::BubbleComponent::outlineColourId, theme::accent());
-    flHint->showAt (&bpmEdit, t, 9000, true, false);
+    return proc.knowsHostBpm() && std::abs (proc.getHostBpm() - proc.getTempo()) > 0.01 && ! proc.getFlBridge().getStatus().alive;
+}
+
+void TopBar::layoutBpm()
+{
+    auto r = bpmArea;
+    for (auto& h : hits) if (h.item == flBpm) { h.r = flShown ? r.removeFromBottom (13) : juce::Rectangle<int>(); break; }
+    bpmEdit.setBounds (r);
+    bpmEdit.applyFontToAllText (lcdFont (flShown ? 20.0f : 26.0f));
 }
 
 void TopBar::refresh()
 {
+    if (const bool differs = flDiffers(); differs != flShown)
     {
-        const auto st = proc.getFlBridge().getStatus();
-        if (st.alive != lastFlAlive || bpmEdit.getTooltip().isEmpty())
-        {
-            lastFlAlive = st.alive;
-            bpmEdit.setTooltip (u8 ("Tempo commun de la room (Entrée pour l'envoyer) · molette pour l'ajuster\n")
-                                + (st.alive ? u8 ("FL suit ce tempo, et un tempo changé dans FL arrive ici.")
-                                            : u8 ("Un tempo changé dans FL arrive ici. Pour que FL suive celui-ci : active le script « localHeart » dans FL (Options > Réglages MIDI).")));
-        }
+        flShown = differs;
+        layoutBpm();
+        repaint();
     }
     if (! bpmEdit.hasKeyboardFocus (true))
     {
@@ -123,7 +111,9 @@ void TopBar::resized()
     add (settings, 34, 0, 14);
     add (play, 38); add (stop, 38); add (rec, 38, 0, 14);
     add (pat, 46, 0, 0); add (song, 52, 0, 14);
-    bpmEdit.setBounds (r.removeFromLeft (78));
+    bpmArea = r.removeFromLeft (78);
+    hits.push_back ({ flBpm, 0, {} });
+    layoutBpm();
     r.removeFromLeft (4);
     add (metro, 34, 0, 14);
     add (patPrev, 22, 0, 2); add (patName, 150, 0, 2); add (patNext, 22, 0, 2); add (patAdd, 26, 0, 14);
@@ -200,6 +190,15 @@ void TopBar::paint (juce::Graphics& g)
             }
             case pat:      box (! s.isSongMode()); label ("PAT", ! s.isSongMode()); break;
             case song:     box (s.isSongMode()); label ("SONG", s.isSongMode()); break;
+            case flBpm:
+                if (! flShown) break;
+                g.setColour (over ? warn : warn.withAlpha (0.85f));
+                g.fillRect (r);
+                g.setColour (ink);
+                g.setFont (caps (10.5f));
+                g.drawText ("FL " + juce::String (proc.getHostBpm(), std::abs (proc.getHostBpm() - std::round (proc.getHostBpm())) < 1.0e-3 ? 0 : 2),
+                            h.r, juce::Justification::centred, false);
+                break;
             case metro:    box (s.isMetronomeOn()); draw (g, metronomeIcon(), r.reduced (7.0f), s.isMetronomeOn() ? ink : text); break;
             case patPrev:  box (false); label ("<", false); break;
             case patNext:  box (false); label (">", false); break;
@@ -244,10 +243,11 @@ juce::String TopBar::getTooltip()
         case full:     return u8 ("Plein écran on / off (F11 ou Ctrl+Cmd+F, Échap pour sortir)");
         case play:     return fl ? u8 ("FL joue : c'est son transport qui mène") : u8 ("Lecture / pause (Espace)");
         case stop:     return fl ? u8 ("FL joue : arrête-le depuis FL") : u8 ("Stop : retour au repère de départ");
-        case rec:      return u8 ("Enregistrer : les notes jouées au clavier MIDI (dans FL) s'écrivent dans le pattern");
+        case rec:      return u8 ("Enregistrer (R) : ouvre le micro et l'arme, puis Espace lance la prise. Les notes du clavier MIDI s'écrivent dans le pattern");
         case pat:      return u8 ("Mode pattern : on joue le pattern en cours en boucle");
         case song:     return u8 ("Mode song : on joue la playlist");
         case metro:    return u8 ("Métronome");
+        case flBpm:    return u8 ("FL Studio est à ce tempo, pas la room. Clic : prendre le tempo de FL (ou tape celui de la room dans FL)");
         case patPrev:  return u8 ("Pattern précédent");
         case patNext:  return u8 ("Pattern suivant");
         case patAdd:   return u8 ("Nouveau pattern");
@@ -302,10 +302,11 @@ void TopBar::mouseDown (const juce::MouseEvent& e)
         case full:     if (onFullScreen) onFullScreen(); break;
         case play:     if (s.getTransportCmd().playing) proc.pause(); else proc.play(); break;
         case stop:     proc.stop(); break;
-        case rec:      s.setRecording (! s.isRecording()); break;
+        case rec:      if (onRec) onRec(); else s.setRecording (! s.isRecording()); break;
         case pat:      s.setSongMode (false); break;
         case song:     s.setSongMode (true); break;
         case metro:    s.setMetronome (! s.isMetronomeOn()); break;
+        case flBpm:    s.setSharedBpm (proc.getHostBpm()); break;
         case patPrev:  s.setCurrentPattern (list[(size_t) juce::jmax (0, cur - 1)]->id); break;
         case patNext:
             if (cur + 1 < (int) list.size()) s.setCurrentPattern (list[(size_t) cur + 1]->id);
@@ -475,6 +476,8 @@ void CollabBar::refresh()
     else
     {
         status = s.getStatusText();
+        if (const double ms = s.getPingMs(); ms >= 0.0)
+            status << u8 (" · réseau ") << (ms < 1.0 ? juce::String ("< 1") : juce::String (juce::roundToInt (ms))) << " ms" << (s.isDirect() ? u8 (" (serveur ici)") : juce::String());
         col = online ? text : (s.getLastError().isNotEmpty() ? warn : dim);
     }
     statusLbl.setText (status, juce::dontSendNotification);

@@ -40,14 +40,14 @@ AudioPage::AudioPage (LocalHeartProcessor& p) : proc (p)
 
     enable.setButtonText (u8 ("Entrée audio : micro, guitare, entrées analogiques de la carte son"));
     enable.onClick = [this] { setInputOn (enable.getToggleState()); };
-    monitorBtn.setButtonText (u8 ("Écouter l'entrée dans la sortie de localHeart (casque : attention au larsen avec des enceintes)"));
+    monitorBtn.setButtonText (u8 ("M'entendre (avec un casque : des enceintes feraient un larsen)"));
     monitorBtn.onClick = [this]
     {
         ui->setQuiet ("audioIn.monitor", monitorBtn.getToggleState());
         if (auto* ai = proc.findAudioInput()) ai->monitor = monitorBtn.getToggleState();
     };
-    armBtn.setButtonText (u8 ("Armer : REC + lecture enregistre l'entrée dans la playlist (piste « Micro » partagée avec la room)"));
-    armBtn.onClick = [this] { if (auto* ai = proc.findAudioInput()) ai->armed = armBtn.getToggleState(); sync(); };
+    armBtn.setButtonText (u8 ("Armer : REC (touche R) + lecture enregistre l'entrée dans la playlist, partagée avec la room"));
+    armBtn.onClick = [this] { if (auto* ai = proc.findAudioInput()) ai->setArmed (armBtn.getToggleState()); sync(); };
     recBtn.onClick = [this]
     {
         // Enregistrer tout de suite : arme l'entrée, allume REC et lance la lecture (si FL ne joue pas déjà)
@@ -56,14 +56,12 @@ AudioPage::AudioPage (LocalHeartProcessor& p) : proc (p)
         if (ai == nullptr || ! ai->isOpen()) return;
         if (s.isRecording() && (proc.isPlaying() || ai->isRecording()))
         {
-            s.setRecording (false);
+            proc.stopRec();
             proc.stop();
         }
         else
         {
-            ai->armed = true;
-            armBtn.setToggleState (true, juce::dontSendNotification);
-            s.setRecording (true);
+            proc.startRec();
             proc.play();
         }
         sync();
@@ -93,16 +91,14 @@ void AudioPage::visibilityChanged()
     else stopTimer();
 }
 
-void AudioPage::setInputOn (bool on)
+void AudioPage::setInputOn (bool on, bool remember)
 {
-    ui->setQuiet ("audioIn.on", on);
+    if (remember) ui->setQuiet ("audioIn.on", on);
     error.clear();
     if (on)
     {
+        error = proc.openAudioInput();
         auto& ai = proc.getAudioInput();
-        ai.gainDb = (float) gain.getValue();
-        ai.monitor = ui->getBool ("audioIn.monitor", false);
-        error = ai.isOpen() ? juce::String() : ai.open (proc.getSampleRate());
         if (selector == nullptr)
         {
             selector = std::make_unique<juce::AudioDeviceSelectorComponent> (ai.getDeviceManager(), 1, 2, 0, 0, false, false, true, false);
@@ -113,7 +109,7 @@ void AudioPage::setInputOn (bool on)
     else
     {
         selector.reset();
-        if (auto* ai = proc.findAudioInput()) { ai->armed = false; ai->close(); }
+        if (auto* ai = proc.findAudioInput()) { ai->close(); }
     }
     sync();
     layoutContent();
@@ -124,9 +120,13 @@ void AudioPage::sync()
 {
     auto* ai = proc.findAudioInput();
     const bool open = ai != nullptr && ai->isOpen();
+    // Micro ouvert par la fenêtre REC : la page suit
+    if (open && selector == nullptr && isVisible()) { setInputOn (true, false); return; }
+    if (! open && selector != nullptr && error.isEmpty() && ai != nullptr && ai->getDeviceManager().getCurrentAudioDevice() == nullptr) { selector.reset(); layoutContent(); }
+    gain.setValue (ui->getString ("audioIn.gain", "0").getDoubleValue(), juce::dontSendNotification);
     enable.setToggleState (selector != nullptr, juce::dontSendNotification);
-    monitorBtn.setToggleState (ai != nullptr ? ai->monitor.load() : ui->getBool ("audioIn.monitor", false), juce::dontSendNotification);
-    armBtn.setToggleState (ai != nullptr && ai->armed.load(), juce::dontSendNotification);
+    monitorBtn.setToggleState (ai != nullptr ? ai->monitor.load() : ui->getBool ("audioIn.monitor", true), juce::dontSendNotification);
+    armBtn.setToggleState (ai != nullptr && ai->isArmed(), juce::dontSendNotification);
     for (auto* c : std::initializer_list<juce::Component*> { &monitorBtn, &armBtn, &recBtn, &gain }) c->setEnabled (open);
     const bool rec = ai != nullptr && ai->isRecording();
     recBtn.setButtonText (rec ? u8 ("■  ARRÊTER L'ENREGISTREMENT") : u8 ("●  ENREGISTRER MAINTENANT"));
@@ -152,10 +152,11 @@ juce::String AudioPage::statusText() const
     if (error.isNotEmpty()) return u8 ("Erreur : ") + error;
     if (! ai->isOpen()) return u8 ("Choisis une carte son et au moins une entrée.");
     juce::String s = ai->describe();
-    if (ai->monitor.load() && std::abs (ai->deviceRate() - proc.getSampleRate()) > 1.0)
-        s << u8 ("\nÉcoute coupée : mets l'entrée à ") << (int) proc.getSampleRate() << u8 (" Hz comme FL.");
+    if (ai->monitor.load())
+        s << (ai->isDirect() ? u8 ("\nRetour direct par la carte son : ") : u8 ("\nRetour par FL : "))
+          << juce::roundToInt (ai->monitorLatencyMs (proc.getSampleRate(), proc.getBlockSize())) << " ms";
     if (ai->isRecording()) s << u8 ("\n●  Enregistre : ") << juce::String (ai->recordedSeconds(), 1) << " s";
-    else if (ai->armed.load()) s << u8 ("\nArmé : appuie sur REC puis lecture (ou « Enregistrer maintenant »).");
+    else if (ai->isArmed()) s << u8 ("\nArmé : appuie sur REC puis lecture (ou « Enregistrer maintenant »).");
     if (proc.getLastTake().isNotEmpty()) s << "\n" << proc.getLastTake();
     return s;
 }

@@ -9,16 +9,16 @@ using namespace icons;
 
 //==============================================================================
 LocalHeartEditor::LocalHeartEditor (LocalHeartProcessor& p)
-    : AudioProcessorEditor (p), proc (p), topBar (p), collabBar (p), playlist (p), rack (p), rollPanel (p), instPanel (p), soundPage (p),
-      settings (p, workspace), mixerView (p), browserView (p),
+    : AudioProcessorEditor (p), proc (p), topBar (p), collabBar (p), playlist (p), rack (p), rollPanel (p), instPanel (p),
+      settings (p, workspace), mixerView (p), browserView (p), recPanel (p),
       playlistWin ("playlist", "PLAYLIST", playlist),
       rackWin ("rack", "CHANNEL RACK", rack),
       rollWin ("piano", "PIANO ROLL", rollPanel),
       instWin ("instrument", juce::String::fromUTF8 ("INSTRUMENT ET EFFETS"), instPanel),
-      soundWin ("sound", "SOUND DESIGN", soundPage),
       settingsWin ("settings", juce::String::fromUTF8 ("PARAMÈTRES"), settings),
       mixerWin ("mixer", "MIXER", mixerView),
-      browserWin ("browser", "BROWSER", browserView)
+      browserWin ("browser", "BROWSER", browserView),
+      recWin ("rec", u8 ("REC : MICRO"), recPanel)
 {
     applyUiTheme (*ui);
     laf.refreshColours();
@@ -49,12 +49,12 @@ LocalHeartEditor::LocalHeartEditor (LocalHeartProcessor& p)
                        { "rack", u8 ("Channel rack (F6)"), rackIcon() },
                        { "piano", u8 ("Piano roll (F7)"), pianoIcon() },
                        { "instrument", u8 ("Instrument et effets de la piste (F8)"), plugIcon() },
-                       { "mixer", u8 ("Mixer : inserts, effets, envois (F9)"), mixerIcon() },
-                       { "sound", u8 ("Sound Design : synthé modulaire"), wingIcon() } };
+                       { "mixer", u8 ("Mixer : inserts, effets, envois (F9)"), mixerIcon() } };
     topBar.isWindowOpen = [this] (const juce::String& id) { return workspace.isOpen (id); };
     topBar.toggleWindow = [this] (const juce::String& id) { if (workspace.isOpen (id)) workspace.show (id, false); else showWindow (id); };
     topBar.onFileMenu = [this] (juce::Rectangle<int> r) { showFileMenu (r); };
     topBar.onSettings = [this] { if (workspace.isOpen ("settings")) workspace.show ("settings", false); else showWindow ("settings"); };
+    topBar.onRec = [this] { toggleRec(); };
     topBar.onFullScreen = [this] { setFullScreen (! isFullScreen()); };
     topBar.isFullScreen = [this] { return isFullScreen(); };
     root.addAndMakeVisible (topBar);
@@ -90,11 +90,10 @@ LocalHeartEditor::LocalHeartEditor (LocalHeartProcessor& p)
     rack.onOpenMixer = [this] (int insert) { mixerView.select (insert); showWindow ("mixer"); };
     rack.onAddChannel = [this] (juce::Component* target)
     {
-        // Nouvelle piste : on choisit son instrument tout de suite (ou le piano / synthé intégré)
+        // Nouvelle piste : on choisit son instrument tout de suite (ou le piano intégré)
         juce::PopupMenu m;
         m.addItem (1, u8 ("Nouvelle piste (piano intégré)"));
         m.addItem (2, u8 ("Nouvelle piste avec un instrument…"));
-        m.addItem (3, u8 ("Nouvelle piste avec le synthé localHeart…"));
         juce::Component::SafePointer<LocalHeartEditor> safe (this);
         m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (target), [safe, target] (int r)
         {
@@ -104,12 +103,9 @@ LocalHeartEditor::LocalHeartEditor (LocalHeartProcessor& p)
             while (se.getTrack ("Piste " + juce::String (n)) != nullptr && se.getTrack ("Piste " + juce::String (n))->hasContent()) ++n;
             safe->proc.openTrack ("Piste " + juce::String (n));
             if (r == 2) { safe->showWindow ("instrument"); safe->instPanel.showRackMenu (true, -1, target); }
-            if (r == 3) { safe->showWindow ("instrument"); safe->instPanel.showRackMenu (true, -2, target); }
         });
     };
     rollPanel.roll.colourForUser = [this] (const juce::String& id) { return colourForUser (id); };
-    instPanel.onOpenSoundDesign = [this] { showWindow ("sound"); };
-    soundPage.onClose = [this] { workspace.show ("sound", false); rollPanel.roll.grabKeyboardFocus(); };
     settings.setToolbarEdit = [this] (bool on) { rollPanel.setToolbarEditMode (on); if (on) showWindow ("piano"); };
     settings.isToolbarEdit = [this] { return rollPanel.isToolbarEditMode(); };
 
@@ -124,9 +120,9 @@ LocalHeartEditor::LocalHeartEditor (LocalHeartProcessor& p)
     workspace.addPanel (rollWin,     { 0.50f, 0.00f, 0.50f, 0.60f }, true);
     workspace.addPanel (playlistWin, { 0.17f, 0.60f, 0.83f, 0.40f }, true);
     workspace.addPanel (instWin,     { 0.62f, 0.04f, 0.36f, 0.86f }, false);
-    workspace.addPanel (soundWin,    { 0.03f, 0.03f, 0.94f, 0.94f }, false);
     workspace.addPanel (settingsWin, { 0.24f, 0.05f, 0.52f, 0.90f }, false);
     workspace.addPanel (mixerWin,    { 0.17f, 0.30f, 0.83f, 0.70f }, false);
+    workspace.addPanel (recWin,      { 0.33f, 0.14f, 0.34f, 0.46f }, false);
     workspace.onPanelsChanged = [this] { topBar.refresh(); };
     workspace.paintBackground = [this] (juce::Graphics& g)
     {
@@ -156,7 +152,10 @@ LocalHeartEditor::LocalHeartEditor (LocalHeartProcessor& p)
     // Entrée audio : rouverte si elle l'était (seulement ici, à l'ouverture de la fenêtre : jamais pendant un scan de FL)
     if (auto* ai = proc.findAudioInput(); (ai != nullptr && ai->isOpen())
         || (ui->getBool ("audioIn.on", false) && proc.getSession().isMainInstance (&proc)))
+    {
         settings.getAudioPage().setInputOn (true);
+        proc.getAudioInput().monitor = ui->getBool ("audioIn.monitor", false);     // rouverte toute seule : pas de retour surprise
+    }
     // Entrée audio branchée sur un insert du mixer
     if (const int k = ui->getInt ("audioIn.insert", -1); k >= 0)
     {
@@ -165,6 +164,8 @@ LocalHeartEditor::LocalHeartEditor (LocalHeartProcessor& p)
     }
     mixerView.onOpenAudioInput = [this] { settings.getAudioPage().setInputOn (true); };
     mixerView.onAudioSettings = [this] { settings.showTab (6); showWindow ("settings"); };
+    recPanel.onAudioSettings = [this] { settings.showTab (6); showWindow ("settings"); };
+    proc.onTakePlaced = [this] { workspace.show ("playlist", true); if (recWin.isVisible()) workspace.bringToFront (recWin); topBar.refresh(); };
     rollPanel.centreOnNotes();
     refresh();
     startTimerHz (30);
@@ -175,6 +176,7 @@ LocalHeartEditor::~LocalHeartEditor()
 {
     setFullScreen (false);
     stopTimer();
+    proc.onTakePlaced = nullptr;
     proc.removeChangeListener (this);
     proc.getSession().removeChangeListener (this);
     proc.getLibrary().removeChangeListener (this);
@@ -266,7 +268,6 @@ juce::Colour LocalHeartEditor::colourForUser (const juce::String& id) const
 void LocalHeartEditor::showWindow (const juce::String& id)
 {
     workspace.show (id, true);
-    if (id == "sound") soundPage.open();
     if (id == "piano") rollPanel.roll.grabKeyboardFocus();
     topBar.refresh();
 }
@@ -374,7 +375,24 @@ void LocalHeartEditor::timerCallback()
     if (workspace.isOpen ("piano")) rollPanel.animate();
     if (workspace.isOpen ("playlist")) playlist.animate();
     cursors.tick();
+    // Fenêtre REC fermée et rien en cours : le micro qu'elle avait ouvert se referme
+    if (recOwnsInput && ! recWin.isVisible() && ! proc.getSession().isRecording())
+        if (auto* ai = proc.findAudioInput(); ai == nullptr || ! ai->isRecording())
+        {
+            recOwnsInput = false;
+            if (ai != nullptr && ai->routeInsert.load() < 0) ai->close();
+        }
     if (++ticks % 15 == 0) refresh();
+}
+
+void LocalHeartEditor::toggleRec()
+{
+    auto* ai = proc.findAudioInput();
+    const bool wasOpen = ai != nullptr && ai->isOpen(), hidden = ! recWin.isVisible();
+    if (hidden) showWindow ("rec");
+    if (! (hidden && proc.getSession().isRecording() && wasOpen)) recPanel.toggle();      // déjà armé, fenêtre fermée : on la remontre
+    if (! wasOpen) recOwnsInput = true;
+    topBar.refresh();
 }
 
 bool LocalHeartEditor::keyPressed (const juce::KeyPress& k)
@@ -389,6 +407,7 @@ bool LocalHeartEditor::handleKey (const juce::KeyPress& k)
     const int code = k.getKeyCode();
     auto is = [&] (char letter) { return c && (code == letter || code == juce::CharacterFunctions::toUpperCase ((juce::juce_wchar) letter)); };
     if (code == juce::KeyPress::spaceKey && ! c) { proc.togglePlay(); return true; }
+    if ((code == 'R' || code == 'r') && ! c && ! m.isAltDown() && ! m.isCtrlDown()) { toggleRec(); return true; }
     if (code == juce::KeyPress::F11Key || (k.getModifiers().isCommandDown() && k.getModifiers().isCtrlDown() && (code == 'F' || code == 'f')))
     {
         setFullScreen (! isFullScreen());

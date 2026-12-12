@@ -18,6 +18,7 @@ public:
     std::function<void (juce::Rectangle<int> screenArea)> onFileMenu;
     std::function<void()> onSettings;
     std::function<void()> onFullScreen;
+    std::function<void()> onRec;
     std::function<bool()> isFullScreen;
 
     /** Appelé 30 fois / s : compteur, voyants */
@@ -33,11 +34,14 @@ public:
     void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
     juce::String getTooltip() override;
 
+    juce::TextEditor& bpmField()       { return bpmEdit; }
+    /** Rappel « FL 130 » sous le BPM (vide si FL est au même tempo) */
+    juce::Rectangle<int> flTempoButton() const { for (auto& h : hits) if (h.item == flBpm) return h.r; return {}; }
     static constexpr int height = 46;
     juce::Rectangle<int> fullScreenButton() const { for (auto& h : hits) if (h.item == full) return h.r; return {}; }
 
 private:
-    enum Item { none, file, settings, play, stop, rec, pat, song, metro, patPrev, patName, patNext, patAdd, counter, win, full };
+    enum Item { none, file, settings, play, stop, rec, pat, song, metro, flBpm, patPrev, patName, patNext, patAdd, counter, win, full };
     struct Hit { Item item; int index; juce::Rectangle<int> r; };
     std::vector<Hit> hits;
     const Hit* hitAt (juce::Point<int>) const;
@@ -45,14 +49,24 @@ private:
     void applyBpm();
 
     LocalHeartProcessor& proc;
-    juce::TextEditor bpmEdit;
+    // Champ du tempo : Espace valide et lance la lecture, Échap annule
+    struct BpmField final : juce::TextEditor
+    {
+        std::function<void()> onSpace;
+        bool keyPressed (const juce::KeyPress& k) override
+        {
+            if (k.getKeyCode() == juce::KeyPress::spaceKey) { if (onSpace) onSpace(); return true; }
+            return juce::TextEditor::keyPressed (k);
+        }
+    } bpmEdit;
     juce::Point<int> hover { -1, -1 };
     juce::String lastCounter, lastSig;
     bool showTime = false;
-    // Tempo changé ici alors que FL ne le suit pas : on dit une fois comment activer le lien
-    bool flHintShown = false, lastFlAlive = false;
-    std::unique_ptr<juce::BubbleMessageComponent> flHint;
-    void showFlHint();
+    // FL est à un autre tempo : petit rappel cliquable sous le BPM (« FL 130 »)
+    bool flDiffers() const;
+    juce::Rectangle<int> bpmArea;
+    bool flShown = false;
+    void layoutBpm();
 };
 
 //==============================================================================

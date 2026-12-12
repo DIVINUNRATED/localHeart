@@ -49,7 +49,22 @@ juce::File FlBridge::folder()
 bool FlBridge::option (const char* key)
 {
     juce::SharedResourcePointer<UiSettings> ui;
+    if (juce::StringRef (key) == juce::StringRef ("flLink"))
+    {
+        static const bool used = folder().getChildFile ("from-fl.json").existsAsFile();
+        return ui->getBool (key, used);
+    }
     return ui->getBool (key, true);
+}
+
+void FlBridge::removeUnused()
+{
+    // Versions d'avant : le script était posé d'office dans FL. S'il n'a jamais servi, on retire nos deux fichiers.
+    const auto dir = folder();
+    if (! dir.isDirectory() || dir.getChildFile ("from-fl.json").existsAsFile()) return;
+    dir.getChildFile ("device_localHeart.py").deleteFile();
+    dir.getChildFile ("to-fl.json").deleteFile();
+    if (dir.getNumberOfChildFiles (juce::File::findFilesAndDirectories) == 0) dir.deleteFile();
 }
 
 bool FlBridge::installScript()
@@ -160,8 +175,16 @@ void FlBridge::timerCallback()
     if (! active)
     {
         port.reset();
+        lastBody.clear();
+        {
+            const juce::ScopedLock sl (lock);
+            status.alive = false;
+            linkedLower.clear();
+        }
+        if (! std::exchange (cleaned, true) && ! option ("flLink") && proc.getSession().isMainInstance (&proc)) removeUnused();
         return;
     }
+    cleaned = false;
     if (! installScript())
     {
         const juce::ScopedLock sl (lock);

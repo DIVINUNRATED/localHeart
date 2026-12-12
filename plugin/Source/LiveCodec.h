@@ -115,7 +115,8 @@ private:
     juce::AudioBuffer<float> buf;
 };
 
-// Lecture du son en direct reçu : petite réserve au départ pour absorber les à-coups du réseau.
+// Lecture du son en direct reçu. La réserve suit le réseau : courte au départ (45 ms), allongée seulement si le son
+// a manqué, puis reprise peu à peu en lisant un rien plus vite.
 class StreamPlayer
 {
 public:
@@ -125,6 +126,7 @@ public:
         const int n = adpcm::decode (data, bytes, tl, tr);
         if (n <= 0 || srcRate < 8000.0) return;
         rate = srcRate;
+        ended = false;
         fifo.write (tl.data(), tr.data(), n);
     }
     /** Le paquet reçu était le dernier : on joue ce qui reste sans attendre la réserve. */
@@ -134,37 +136,71 @@ public:
     void read (float* l, float* r, int n, double outRate)
     {
         const double src = rate.load();
+        int i = 0;
         if (! running)
         {
             const int have = fifo.ready();
-            if (have == 0) { ended = false; return; }
-            if (have < (int) (src * 0.16) && ! ended.load()) return;
-            running = true;
-            frac = 1.0;
-            pl = pr = cl = cr = 0.0f;
-        }
-        const double step = src / outRate;
-        for (int i = 0; i < n; ++i)
-        {
-            while (frac >= 1.0)
+            if (have > 0 && (have >= (int) (src * reserve.load()) || ended.load()))
             {
-                pl = cl; pr = cr;
-                if (fifo.read (&cl, &cr, 1) == 0) { running = false; return; }
-                frac -= 1.0;
+                running = true;
+                frac = 1.0;
+                pl = pr = cl = cr = fade = 0.0f;
+                speed = 1.0;
+                low = 1 << 30;
+                counted = 0;
             }
-            l[i] += pl + (float) frac * (cl - pl);
-            r[i] += pr + (float) frac * (cr - pr);
-            frac += step;
         }
+        if (running)
+        {
+            const double step = src / outRate * speed;
+            for (; i < n && running; ++i)
+            {
+                while (frac >= 1.0)
+                {
+                    pl = cl; pr = cr;
+                    if (fifo.read (&cl, &cr, 1) == 0)
+                    {
+                        running = false;
+                        if (! ended.load()) { reserve = juce::jmin (0.25, reserve.load() * 1.5 + 0.01); ++holes; }     // le réseau a du retard
+                        break;
+                    }
+                    frac -= 1.0;
+                }
+                if (! running) break;
+                fade = juce::jmin (1.0f, fade + 1.0f / 64.0f);
+                outL = fade * (pl + (float) frac * (cl - pl));
+                outR = fade * (pr + (float) frac * (cr - pr));
+                l[i] += outL;
+                r[i] += outR;
+                frac += step;
+            }
+            low = juce::jmin (low, fifo.ready());
+            counted += n;
+            if (counted > (int) outRate)
+            {
+                const double spare = low / src - 0.015;           // toujours resté en réserve depuis une seconde : de trop
+                speed = 1.0 + juce::jlimit (0.0, 0.004, spare * 0.5);
+                if (spare > 0.0) reserve = juce::jmax (0.03, reserve.load() - spare * 0.1);
+                low = 1 << 30;
+                counted = 0;
+            }
+        }
+        for (; i < n && std::abs (outL) + std::abs (outR) > 1.0e-5f; ++i) { outL *= 0.96f; outR *= 0.96f; l[i] += outL; r[i] += outR; }   // sans clic
     }
+
+    /** Réserve actuelle (s) et nombre de trous (tests) */
+    double getReserve() const { return reserve.load(); }
+    int getHoles() const      { return holes.load(); }
 
 private:
     StereoFifo fifo { 1 << 18 };
     std::vector<float> tl, tr;
-    std::atomic<double> rate { 48000.0 };
+    std::atomic<double> rate { 48000.0 }, reserve { 0.045 };
     std::atomic<bool> ended { false };
+    std::atomic<int> holes { 0 };
     bool running = false;
-    double frac = 1.0;
-    float pl = 0, pr = 0, cl = 0, cr = 0;
+    double frac = 1.0, speed = 1.0;
+    int low = 1 << 30, counted = 0;
+    float pl = 0, pr = 0, cl = 0, cr = 0, fade = 0, outL = 0, outR = 0;
 };
 } // namespace lh

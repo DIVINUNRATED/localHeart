@@ -271,8 +271,11 @@ bool PlaylistView::paintWaveform (juce::Graphics& g, const lh::Clip& c, const Pr
 void PlaylistView::paint (juce::Graphics& g)
 {
     g.fillAll (panel);
-    paintToolbar (g, { 0, 0, getWidth(), toolbarH });
-    paintPicker (g, { 0, toolbarH, pickerW, getHeight() - toolbarH });
+    // Pendant la lecture, seule la tête bouge : on ne refait que les parties touchées
+    auto touched = [&g] (juce::Rectangle<int> z) { return g.clipRegionIntersects (z); };
+    if (touched ({ 0, 0, getWidth(), toolbarH })) paintToolbar (g, { 0, 0, getWidth(), toolbarH });
+    if (touched ({ 0, toolbarH, pickerW, getHeight() - toolbarH })) paintPicker (g, { 0, toolbarH, pickerW, getHeight() - toolbarH });
+    if (touched (gridArea().withX (pickerW).withWidth (headerW)))
     {
         juce::Graphics::ScopedSaveState ss (g);
         g.reduceClipRegion (gridArea().withX (pickerW).withWidth (headerW));
@@ -468,7 +471,7 @@ void PlaylistView::paintGrid (juce::Graphics& g, juce::Rectangle<int> r)
     for (auto& [id, c] : s.getClips())
     {
         auto cb = clipBounds (c);
-        if (! cb.intersects (r)) continue;
+        if (! cb.intersects (r) || ! g.clipRegionIntersects (cb.expanded (1))) continue;
         paintClip (g, c, cb, selection.count (id) > 0);
     }
     // Aperçu du pattern déplacé depuis la liste
@@ -537,12 +540,14 @@ void PlaylistView::paintClip (juce::Graphics& g, const lh::Clip& c, juce::Rectan
     g.reduceClipRegion (area);
     g.setColour (body.brighter (0.6f));
     const double ppb = (double) cb.getWidth() / c.len;
+    const auto seen = g.getClipBounds().toFloat().expanded (1.0f);
     for (auto& n : pv.notes)
     {
         const double a = n[0] - c.offset;
         if (a + n[1] <= 0.0 || a >= c.len) continue;
         const float x = (float) cb.getX() + (float) (a * ppb);
         const float w = juce::jmax (1.5f, (float) (n[1] * ppb) - 1.0f);
+        if (x > seen.getRight() || x + w < seen.getX()) continue;
         const float y = pv.hi == pv.lo ? (float) area.getCentreY()
                                        : (float) area.getBottom() - 2.0f - (float) ((n[2] - pv.lo) / range) * (float) (area.getHeight() - 3);
         g.fillRect (x, y - 1.0f, w, juce::jmax (1.5f, juce::jmin (3.0f, area.getHeight() / (float) (range + 2))));

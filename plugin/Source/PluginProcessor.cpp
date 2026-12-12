@@ -291,7 +291,7 @@ void LocalHeartProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::
         if (auto* ai = audioInPtr.load())
             if (const int k = ai->routeInsert.load(); k >= 0 && mixer->hasBus (k))
             {
-                ai->addToInsert (mixer->input (k), n, currentSampleRate);
+                ai->addToInsert (mixer->input (k), n, currentSampleRate, currentBlockSize);
                 inputRouted = true;
             }
         mixer->finish (buffer, n, head);
@@ -301,8 +301,8 @@ void LocalHeartProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::
     // Entrée audio : REC + lecture + entrée armée = prise ; écoute ajoutée à la sortie
     if (auto* ai = audioInPtr.load())
     {
-        ai->transport (playing && session->isRecording() && ai->armed.load(), ppq, n);
-        if (! inputRouted) ai->addMonitor (buffer, n, currentSampleRate);
+        ai->transport (playing && session->isRecording() && ai->isArmed(), ppq, juce::jmax (n, currentBlockSize), currentSampleRate);
+        if (! inputRouted) ai->addMonitor (buffer, n, currentSampleRate, currentBlockSize);
     }
     renderPreview (buffer, n);
     midi.clear();
@@ -318,11 +318,92 @@ lh::AudioInput& LocalHeartProcessor::getAudioInput()
     return *audioIn;
 }
 
+//==============================================================================
+// REC : bouton de la barre du haut, touche R, fenêtre REC
+juce::String LocalHeartProcessor::openAudioInput()
+{
+    juce::SharedResourcePointer<UiSettings> ui;
+    auto& ai = getAudioInput();
+    ai.gainDb = ui->getString ("audioIn.gain", "0").getFloatValue();
+    ai.monitor = ui->getBool ("audioIn.monitor", true);          // on s'entend, sauf si on l'a coupé
+    ai.directWanted = ui->getBool ("audioIn.direct", true);
+    ai.chans = juce::jlimit (0, 3, ui->getInt ("audioIn.pick", 0));
+    return ai.isOpen() ? juce::String() : ai.open (getSampleRate());
+}
+
+juce::String LocalHeartProcessor::startRec()
+{
+    const auto err = openAudioInput();
+    auto& ai = getAudioInput();
+    ai.setArmed (ai.isOpen());
+    session->setRecording (true);                    // les notes du clavier MIDI s'enregistrent aussi
+    lastTake.clear();
+    sendChangeMessage();
+    return err;
+}
+
+void LocalHeartProcessor::stopRec()
+{
+    session->setRecording (false);
+    if (auto* ai = audioInPtr.load()) ai->setArmed (false);
+    sendChangeMessage();
+}
+
 void LocalHeartProcessor::placeTake (const lh::AudioInput::Take& t)
 {
-    // La prise devient une piste sampler « Micro », jouée par un clip à l'endroit où l'enregistrement a commencé
-    const double beat = displayBeatOf (t.startPpq);
+    const auto u8 = [] (const char* s) { return juce::String::fromUTF8 (s); };
+    // Aucun son : on ne pose pas une piste muette, on dit quoi vérifier
+    if (t.peak < 0.0008f)
+    {
+        lastTake = t.peak <= 0.0f
+            ? u8 ("Prise vide : la carte n'envoie que du silence.\nMac : Réglages Système > Confidentialité > Micro, coche FL Studio. Sinon, vérifie l'entrée choisie.")
+            : u8 ("Prise vide : presque aucun son (crête ") + juce::String (juce::roundToInt (juce::Decibels::gainToDecibels (t.peak)))
+              + u8 (" dB).\nMonte le gain du micro sur la carte son (et +48V si c'est un micro statique), ou change d'entrée.");
+        t.file.deleteFile();
+        sendChangeMessage();
+        return;
+    }
+
     const double len = t.seconds * getTempo() / 60.0;
+    const auto backTrack = trackId, backPat = session->getCurrentPattern();
+    const bool song = session->isSongMode();
+    double beat = displayBeatOf (t.startPpq), from = 0.0;
+    beginEdit();
+    if (! song)
+    {
+        // On chantait sur un pattern en boucle : la prise va dans la playlist, au-dessus de ce même pattern
+        const double L = session->patternLength (backPat);
+        bool notes = false;
+        for (auto& [id, tr] : session->getTracks())
+            for (auto& [nid, n] : tr.notes) notes = notes || n.pat == backPat;
+        const lh::Clip* first = nullptr;
+        for (auto& [id, c] : session->getClips())
+            if (c.pat == backPat && c.offset < 1.0e-6 && (first == nullptr || c.start < first->start)) first = &c;
+        if (first != nullptr) from = first->start;
+        else if (notes)
+        {
+            if (! session->getClips().empty()) from = std::ceil (session->songLength() / 4.0 - 1.0e-6) * 4.0;
+            int lane = 0;
+            for (bool busy = true; busy && lane < 499; lane += busy ? 1 : 0)
+            {
+                busy = false;
+                for (auto& [id, c] : session->getClips()) busy = busy || (c.lane == lane && c.start + c.len > from);
+            }
+            for (double at = 0.0; at < beat + len && at < 4096.0; at += L)
+            {
+                lh::Clip c;
+                c.id = session->newId();
+                c.pat = backPat;
+                c.lane = lane;
+                c.start = from + at;
+                c.len = L;
+                c.by = session->getMyId();
+                setClip (c);
+            }
+        }
+        beat += from;
+    }
+    // La prise devient une piste sampler « Micro », jouée par un clip à l'endroit où l'enregistrement a commencé
     int lane = 0;
     for (; lane < 499; ++lane)
     {
@@ -331,20 +412,33 @@ void LocalHeartProcessor::placeTake (const lh::AudioInput::Take& t)
             if (c.lane == lane && c.start < beat + len && beat < c.start + c.len) { busy = true; break; }
         if (! busy) break;
     }
-    const auto named = t.file.getSiblingFile (juce::File::createLegalFileName (newTrackName ("Micro")) + ".wav");
+    const auto named = t.file.getSiblingFile (juce::File::createLegalFileName (newTrackName ("Micro")) + t.file.getFileExtension());
     named.deleteFile();
     juce::String err;
+    bool placed = false;
     if (t.file.moveFileTo (named))
     {
-        if (addAudioClip (named, lane, beat, err).isNotEmpty())
-            lastTake = juce::String::fromUTF8 ("Prise posée : « ") + named.getFileNameWithoutExtension() + juce::String::fromUTF8 (" », piste ")
-                       + juce::String (lane + 1) + ", temps " + juce::String (beat + 1.0, 2) + " (" + juce::String (t.seconds, 1) + " s)";
+        placed = addAudioClip (named, lane, beat, err).isNotEmpty();
+        if (placed)
+            lastTake = u8 ("Prise posée : « ") + named.getFileNameWithoutExtension() + u8 (" », piste ")
+                       + juce::String (lane + 1) + ", temps " + juce::String (beat + 1.0, 2) + " (" + juce::String (t.seconds, 1) + " s)"
+                       + (t.peak < 0.02f ? u8 ("\nLe son est très faible : monte le gain du micro.") : juce::String());
         else
-            lastTake = juce::String::fromUTF8 ("Prise perdue : ") + err;
+            lastTake = u8 ("Prise perdue : ") + err;
         named.deleteFile();
     }
     else
-        lastTake = juce::String::fromUTF8 ("Prise perdue : fichier introuvable");
+        lastTake = u8 ("Prise perdue : fichier introuvable");
+    endEdit();
+    // On reste sur sa piste et son pattern ; si on était en mode PAT, on passe en SONG pour entendre la prise
+    if (session->getTrack (backTrack) != nullptr) openTrack (backTrack);
+    session->setCurrentPattern (backPat);
+    if (placed && ! song)
+    {
+        if (! isHostPlaying() && ! session->getTransportCmd().playing) locate (from);
+        session->setSongMode (true);
+    }
+    if (placed && onTakePlaced) onTakePlaced();
     sendChangeMessage();
 }
 
@@ -801,6 +895,13 @@ void LocalHeartProcessor::sendMidiLive()
     session->sendLive (juce::var (o));
 }
 
+void LocalHeartProcessor::sendLiveNow()
+{
+    sendMidiLive();
+    sendTransportLive();
+    for (auto& e : engines) e->sendStream();
+}
+
 void LocalHeartProcessor::sendTransportLive()
 {
     if (! session->isMainInstance (this)) return;
@@ -835,7 +936,9 @@ void LocalHeartProcessor::liveEvents (const juce::String& from, const juce::var&
     auto& c = clocks[from];
     c.offset = c.set ? juce::jmin (c.offset + 1.0, now - sent) : now - sent;
     c.set = true;
-    const double delay = juce::jlimit (0.0, 400.0, sent + c.offset + 45.0 - now);
+    // Le retard ajouté suit les à-coups réels du réseau (avant : 45 ms pour tout le monde). Une note cliquée seule part de suite.
+    c.jitter = juce::jlimit (4.0, 120.0, juce::jmax (now - sent - c.offset, c.jitter * 0.98));
+    const double delay = d.hasProperty ("hit") ? 0.0 : juce::jlimit (0.0, 400.0, sent + c.offset + c.jitter * 1.15 - now);
 
     if (auto* h = d.getProperty ("hit", juce::var()).getArray(); h != nullptr && h->size() >= 5)
         e->playHit ((int) (*h)[0], (int) (*h)[1], (float) (double) (*h)[2], (float) (double) (*h)[3], (float) (double) (*h)[4], delay);
@@ -893,7 +996,12 @@ void LocalHeartProcessor::timerCallback()
 {
     const auto now = juce::Time::getMillisecondCounter();
     if (audioIn != nullptr)
-        if (lh::AudioInput::Take t; audioIn->poll (t)) placeTake (t);
+        if (lh::AudioInput::Take t; audioIn->poll (t))
+        {
+            // Lecture arrêtée : REC s'éteint, la prochaine lecture fait écouter la prise au lieu d'en refaire une
+            if (! isPlaying() && session->isRecording()) stopRec();
+            placeTake (t);
+        }
     if (auditionPitch >= 0 && now >= auditionEnd) auditionPitch = -1;
 
     syncEngines();
@@ -935,8 +1043,10 @@ void LocalHeartProcessor::timerCallback()
     for (auto& e : engines) e->tick();
     mixer->tick();
 
-    sendMidiLive();
-    sendTransportLive();
+    sendLiveNow();
+    // Quelqu'un écoute : notes et son partent 100 fois par seconde au lieu de 30
+    if (const bool fast = session->someoneListening(); fast != liveFlush.isTimerRunning())
+        fast ? liveFlush.startTimer (10) : liveFlush.stopTimer();
     if (followOn.load() && now - followMs > 3500) liveTransport (followFrom, false, 0.0, 0.0);   // plus de nouvelles
 }
 

@@ -20,8 +20,9 @@
 #include "MixerTest.h"
 #include "BrowserTest.h"
 #include "StudioTest.h"
+#include "PerfTest.h"
+#include "NetTest.h"
 #include "FstTest.h"
-#include "LookTest.h"
 #include "CursorTest.h"
 
 #if JUCE_MAC
@@ -192,9 +193,6 @@ int main (int argc, char** argv)
     // Presets .fst de FL dans le mixer, « + » des inserts, tempo de FL  (--fst-test [--fst-file x.fst])
     if (args.contains ("--fst-test"))
         return fsttest::run (arg (args, "--fst-file"), [] { pumpMessages(); });
-    // Logo aux ailes, boutons lumineux, vumètre, façade du Sound Design  (--look-test)
-    if (args.contains ("--look-test"))
-        return looktest::run ([] { pumpMessages(); });
 
     // Souris des autres dans toutes les fenêtres, avec un vrai serveur  (--cursor-test, voir ci/cursors-room.sh)
     if (args.contains ("--cursor-test"))
@@ -223,20 +221,18 @@ int main (int argc, char** argv)
         controltest::notesSnapshot (dynamic_cast<LocalHeartProcessor&> (*proc), arg (args, "--notes-snapshot"), [] { pumpMessages(); });
         return 0;
     }
+    // Retard du réseau, avec deux vrais serveurs  (--net-test <adresse> <autre adresse>, voir ci/net-room.sh)
+    if (const int i = args.indexOf ("--net-test"); i >= 0)
+        return nettest::run (dynamic_cast<LocalHeartProcessor&> (*proc), args[i + 1], args[i + 2], [] { pumpMessages(); });
+    // Mesures : charge du processeur et temps de calcul du son  (--perf-test)
+    if (args.contains ("--perf-test"))
+        return perftest::run (arg (args, "--perf-seconds", "4").getDoubleValue(), [] { pumpMessages(); });
     // Patterns, playlist, transport, annulation, outils, projet, interface  (--song-test)
     if (args.contains ("--song-test"))
         return songtest::run (dynamic_cast<LocalHeartProcessor&> (*proc), [] { pumpMessages(); });
     // Test de la piste Control : souris et son  (--control-test)
     if (args.contains ("--control-test"))
         return controltest::run (dynamic_cast<LocalHeartProcessor&> (*proc), arg (args, "--control-snapshot"), [] { pumpMessages(); });
-
-    // Option : activer le patch modulaire de départ  (--default-patch)
-    if (args.contains ("--studio-patch"))
-        if (auto* lhp = dynamic_cast<LocalHeartProcessor*> (proc.get()))
-            lhp->setPatch (lh::mod::Patch::makePreset (5));
-    if (args.contains ("--default-patch"))
-        if (auto* lhp = dynamic_cast<LocalHeartProcessor*> (proc.get()))
-            lhp->setPatch (lh::mod::Patch::makeDefault());
 
     // Option : mettre un vrai plugin sur la piste, pris dans la liste des plugins connus  (--instrument DLSMusicDevice)
     if (const auto wantedPlugin = arg (args, "--instrument"); wantedPlugin.isNotEmpty())
@@ -427,8 +423,6 @@ int main (int argc, char** argv)
     if (snapPath.isNotEmpty())
     {
         std::unique_ptr<juce::AudioProcessorEditor> ed (proc->createEditorIfNeeded());
-        if (args.contains ("--sound-page"))
-            if (auto* led = dynamic_cast<LocalHeartEditor*> (ed.get())) led->showWindow ("sound");
         if (args.contains ("--width")) ed->setSize (arg (args, "--width").getIntValue(), arg (args, "--height", "800").getIntValue());
         for (int i = 0; i < 20; ++i) pumpMessages();
         auto img = ed->createComponentSnapshot (ed->getLocalBounds(), true, 1.0f);

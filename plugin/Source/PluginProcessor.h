@@ -60,8 +60,14 @@ public:
     /** Entrée audio (micro, entrées analogiques) : créée à la première demande, propre à cette instance */
     lh::AudioInput& getAudioInput();
     lh::AudioInput* findAudioInput() const   { return audioInPtr.load(); }
+    /** Ouvre l'entrée avec les réglages gardés (carte, gain, retour). Renvoie l'erreur. */
+    juce::String openAudioInput();
+    /** REC : ouvre le micro, l'arme et allume l'enregistrement. La prise part avec la lecture. */
+    juce::String startRec();
+    void stopRec();
     /** Dernière prise posée (ou l'erreur) */
     juce::String getLastTake() const         { return lastTake; }
+    std::function<void()> onTakePlaced;      // l'interface montre la playlist
     /** Position dans la playlist / le pattern qui correspond à une position de lecture */
     double displayBeatOf (double ppq) const;
     lh::Track& getTrack()              { return session->ensureTrack (trackId); }
@@ -98,6 +104,9 @@ public:
     /** Clic dans la règle : place la tête de lecture (et y saute pendant la lecture) */
     void locate (double beat);
     bool isHostPlaying() const               { return localPlaying.load(); }
+    /** Tempo de FL (connu même à l'arrêt), s'il l'a déjà donné */
+    bool knowsHostBpm() const                { return hostBpmKnown.load(); }
+    double getHostBpm() const                { return hostBpm.load(); }
     /** Tempo utilisé quand localHeart joue seul */
     double getTempo() const;
     void setLoopBeats (double beats);
@@ -163,17 +172,6 @@ public:
     /** Ajoute des notes (ex. un MIDI de la bibliothèque) à partir de 'offsetBeats'. */
     void insertNotes (const std::vector<lh::Note>&, double offsetBeats, double sourceBeats);
 
-    /** Rack modulaire (sound design) de la piste. Remplace le piano intégré quand il est actif. */
-    lh::mod::Patch getPatch()                { return open().getPatch(); }
-    void setPatch (const lh::mod::Patch& p)  { open().setPatch (p); }
-    lh::mod::Engine& getModular()            { return open().modular; }
-    bool hasPatch()                          { return getTrack().patch.isNotEmpty(); }
-    /** Le synthé localHeart joue-t-il sur cette piste ? */
-    bool isSynthActive()                     { return open().isSynthActive(); }
-    /** Choisir le synthé (preset) ou le piano intégré comme instrument, sans passer par le Sound Design */
-    void useSynthPreset (int presetIndex)    { open().useSynthPreset (presetIndex); }
-    void useBuiltinPiano()                   { open().useBuiltinPiano(); }
-
     /** Fait entendre une note tout de suite (quand on la pose ou qu'on clique sur le clavier). */
     void auditionNote (int pitch, int velocity = 100, float pan = 0.0f, float fine = 0.0f, float rel = 0.5f);
     int getAuditionPitch() const             { return auditionPitch; }
@@ -216,6 +214,8 @@ private:
     lh::TrackEngine* findEngine (const juce::String& id) const;
     void sendMidiLive();
     void sendTransportLive();
+    void sendLiveNow();
+    juce::TimedCallback liveFlush { [this] { sendLiveNow(); } };
 
     juce::SharedResourcePointer<lh::Session> session;
     juce::SharedResourcePointer<lh::PluginLibrary> library;
@@ -286,7 +286,7 @@ private:
     bool sentPlaying = false;
     juce::uint32 sentPlayMs = 0;
     double sentPpq = 0.0;
-    struct Clock { double offset = 0.0; bool set = false; };
+    struct Clock { double offset = 0.0, jitter = 12.0; bool set = false; };
     std::map<juce::String, Clock> clocks;             // décalage d'horloge avec chacun
     std::map<juce::String, std::set<std::pair<juce::String, int>>> held;   // notes tenues à distance
 

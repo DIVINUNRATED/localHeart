@@ -1,6 +1,7 @@
 #pragma once
-// Lien avec FL Studio : le tempo, les patterns et les pas des pistes de localHeart
-// passent dans le projet FL, par le script de contrôle « localHeart » (Resources/device_localHeart.py).
+// Lien avancé avec FL Studio (facultatif, coupé au départ) : le tempo, les patterns et les pas des pistes
+// de localHeart passent dans le projet FL, par le script de contrôle « localHeart » (Resources/device_localHeart.py).
+// Sans lui, rien à régler : localHeart suit déjà la lecture, la position et le tempo de FL comme tout plugin.
 //
 //  plugin  --(to-fl.json)-->  script dans FL  (appliqué depuis OnIdle)
 //  plugin  <--(from-fl.json)--  script        (tempo de FL, channels, pistes liées)
@@ -44,13 +45,14 @@ public:
     /** Ce que le plugin demande à FL (pour les tests) */
     juce::var wanted() const;
 
-    // Réglages (enregistrés dans les réglages de l'interface)
+    // Réglages (enregistrés dans les réglages de l'interface). « flLink » : coupé, sauf si le script a déjà servi ici
     static bool option (const char* key);
 
 private:
     void timerCallback() override;
     void readStatus();
     void openPort();
+    void removeUnused();
     juce::String buildWanted (juce::var& out) const;
 
     LocalHeartProcessor& proc;
@@ -63,6 +65,6 @@ private:
     mutable juce::CriticalSection lock;
     Status status;
     std::set<juce::String> linkedLower;
-    bool active = false;
+    bool active = false, cleaned = false;
 };
 }

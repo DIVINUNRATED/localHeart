@@ -233,7 +233,13 @@ void RollPanel::refresh()
 void RollPanel::animate()
 {
     roll.animate();
-    if (proc.isPlaying()) ruler.repaint();
+    // La règle : seulement autour de la tête de lecture (ancienne et nouvelle place)
+    const double pb = proc.patternBeat();
+    const int x = pb >= 0.0 ? (int) (roll.beatToX (pb) - roll.viewX()) : -1000;
+    if (x == lastRulerX) return;
+    if (lastRulerX > -1000) ruler.repaint (lastRulerX - 12, 0, 24, ruler.getHeight());
+    if (x > -1000) ruler.repaint (x - 12, 0, 24, ruler.getHeight());
+    lastRulerX = x;
 }
 
 void RollPanel::exportDrag()

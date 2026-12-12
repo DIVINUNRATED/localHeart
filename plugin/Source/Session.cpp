@@ -213,7 +213,7 @@ Session::Session()
         mode = env ("LOCALHEART_CREATE").isNotEmpty() ? Mode::create : Mode::join;
         room = env (mode == Mode::create ? "LOCALHEART_CREATE" : "LOCALHEART_JOIN");
         wantConnected = true;
-        reconnectCountdown = 30;
+        reconnectCountdown = 10;
         status = Status::connecting;
     }
 
@@ -225,17 +225,21 @@ Session::Session()
     inserts[0] = Insert::makeDefault (0);        // le Master existe toujours
     samples = std::make_unique<SampleStore> (*this);
 
-    startTimerHz (60);
+    startTimerHz (20);       // connexion, mesure du réseau (les messages reçus, eux, sont traités dès leur arrivée)
 }
 
 Session::~Session()
 {
     stopTimer();
+    localCheck.reset();
     ws.reset();
 }
 
 void Session::saveSettings()
 {
+    // Serveur ou nom imposés par une variable d'environnement (tests) : les réglages de l'utilisateur ne bougent pas
+    auto forced = [] (const char* k) { return juce::SystemStats::getEnvironmentVariable (k, {}).isNotEmpty(); };
+    if (forced ("LOCALHEART_SERVER") || forced ("LOCALHEART_NAME")) return;
     settings->setValue ("server", server);
     settings->setValue ("name", name);
     settings->saveIfNeeded();
@@ -274,6 +278,7 @@ void Session::joinRoom (const juce::String& code, const juce::String& n)  { begi
 
 void Session::startConnection()
 {
+    localCheck.reset();
     ws.reset();
     {
         std::lock_guard<std::mutex> g (inLock);
@@ -285,8 +290,18 @@ void Session::startConnection()
     statusText = juce::String::fromUTF8 ("Connexion à ") + server + juce::String::fromUTF8 ("…");
     sendChangeMessage();
 
+    // Le serveur tourne peut-être sur cette machine : on regarde d'abord (immédiat si ce n'est pas le cas)
+    if (LocalServerCheck::isThisMachine (server) && ! LocalServerCheck::forTests()) openConnection (server);
+    else localCheck = std::make_unique<LocalServerCheck> (server, LocalServerCheck::portToTry(), [this] { wake.triggerAsyncUpdate(); });
+}
+
+void Session::openConnection (const juce::String& url)
+{
+    direct = LocalServerCheck::isThisMachine (url);
+    pingMs = -1.0;
+    pingWaiting = false;
     ws = WebSocketClient::create (*this);
-    ws->connect (server);
+    ws->connect (url);
 }
 
 void Session::clearLock()
@@ -820,8 +835,8 @@ bool Session::applyToTracks (std::map<juce::String, Track>& dst, const juce::var
     }
     else if (type == "patch_set")
     {
-        t.patch = op.getProperty ("patch", "").toString();
-        c.kind = ChangeKind::patch;
+        t.patch = op.getProperty ("patch", "").toString();      // envoyé par une ancienne version : gardé, sans effet
+        c.kind = ChangeKind::channel;
     }
     else if (type == "loop_len")
     {
@@ -1235,31 +1250,54 @@ void Session::sendBinary (const juce::var& header, const void* data, size_t size
 // Callbacks réseau -> file d'attente, traitée sur le thread message par le timer
 void Session::wsOpened()
 {
-    std::lock_guard<std::mutex> g (inLock);
-    openedFlag = true;
+    { std::lock_guard<std::mutex> g (inLock); openedFlag = true; }
+    wake.triggerAsyncUpdate();
 }
 
 void Session::wsClosed (const juce::String& reason)
 {
-    std::lock_guard<std::mutex> g (inLock);
-    closedFlag = true;
-    closeReason = reason;
+    { std::lock_guard<std::mutex> g (inLock); closedFlag = true; closeReason = reason; }
+    wake.triggerAsyncUpdate();
 }
 
 void Session::wsText (const juce::String& text)
 {
-    std::lock_guard<std::mutex> g (inLock);
-    inbox.push_back ({ false, text, {} });
+    { std::lock_guard<std::mutex> g (inLock); inbox.push_back ({ false, text, {} }); }
+    wake.triggerAsyncUpdate();
 }
 
 void Session::wsBinary (juce::MemoryBlock data)
 {
-    std::lock_guard<std::mutex> g (inLock);
-    inbox.push_back ({ true, {}, std::move (data) });
+    { std::lock_guard<std::mutex> g (inLock); inbox.push_back ({ true, {}, std::move (data) }); }
+    wake.triggerAsyncUpdate();
 }
 
 void Session::timerCallback()
 {
+    drainInbox();
+    if (wantConnected && ws == nullptr && localCheck == nullptr && --reconnectCountdown <= 0)
+        startConnection();
+
+    // Aller-retour avec le serveur, toutes les 2 s
+    const auto now = juce::Time::getMillisecondCounter();
+    if (status == Status::online && ws != nullptr && now - pingSentAt > 2000)
+    {
+        pingSentAt = now;
+        pingStart = juce::Time::getMillisecondCounterHiRes();
+        pingWaiting = true;
+        ws->sendText ("{\"t\":\"ping\"}");
+    }
+}
+
+void Session::drainInbox()
+{
+    if (localCheck != nullptr && localCheck->isDone())
+    {
+        const auto url = localCheck->getUrl();
+        localCheck.reset();
+        if (wantConnected && ws == nullptr) openConnection (url);
+    }
+
     std::vector<Incoming> batch;
     bool opened = false, closed = false;
     juce::String reason;
@@ -1296,12 +1334,9 @@ void Session::timerCallback()
         myId.clear();
         status = Status::offline;
         statusText = juce::String::fromUTF8 ("Déconnecté : ") + reason + (wantConnected ? " (nouvel essai dans 3 s)" : "");
-        reconnectCountdown = 60 * 3;
+        reconnectCountdown = 20 * 3;
         sendChangeMessage();
     }
-
-    if (wantConnected && ws == nullptr && --reconnectCountdown <= 0)
-        startConnection();
 }
 
 User Session::userFromVar (const juce::var& v) const
@@ -1521,6 +1556,14 @@ void Session::handleText (const juce::String& text)
         }
         else if (auto* i = instanceFor (d.getProperty ("track", "").toString()))
             i->liveEvents (from, d);
+    }
+    else if (t == "pong")
+    {
+        if (std::exchange (pingWaiting, false))
+        {
+            const double ms = juce::Time::getMillisecondCounterHiRes() - pingStart;
+            pingMs = pingMs < 0.0 ? ms : pingMs + 0.3 * (ms - pingMs);
+        }
     }
     else if (t == "user_join")
     {

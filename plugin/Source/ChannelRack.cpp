@@ -30,7 +30,7 @@ void ChannelRackView::changeListenerCallback (juce::ChangeBroadcaster*)
     for (auto& n : channels())
         if (auto* t = s.getTrack (n))
             sig << "|" << n << (s.isSolo (n) ? "S" : "") << (s.isMuted (n) ? "M" : "") << t->firstInstrumentName()
-                << juce::String (t->chVol, 2) << juce::String (t->chPan, 2) << (juce::int64) t->colour << t->patch.length();
+                << juce::String (t->chVol, 2) << juce::String (t->chPan, 2) << (juce::int64) t->colour;
     for (auto& [id, u] : s.getUsers()) sig << "#" << id << u.track;
     if (sig == lastSig) return;
     lastSig = sig;
@@ -232,7 +232,7 @@ void ChannelRackView::paint (juce::Graphics& g)
     for (int i = 0; i < names.size(); ++i)
     {
         auto r = rowBounds (i);
-        if (r.getBottom() < headerH || r.getY() > getHeight()) continue;
+        if (r.getBottom() < headerH || r.getY() > getHeight() || ! g.clipRegionIntersects (r)) continue;
         auto* t = s.getTrack (names[i]);
         if (t == nullptr) continue;
         const bool open = names[i] == proc.getTrackId();
@@ -266,7 +266,7 @@ void ChannelRackView::paint (juce::Graphics& g)
         g.setColour (nameCol);
         g.setFont (caps (13.5f));
         auto inst = t->firstInstrumentName();
-        if (inst.isEmpty()) inst = t->patch.isNotEmpty() ? juce::String ("Synth") : juce::String ("Piano");
+        if (inst.isEmpty()) inst = "Piano";
         g.drawFittedText (names[i], nb.reduced (6, 0).withTrimmedBottom (nb.getHeight() / 2 - 2), juce::Justification::bottomLeft, 1, 0.75f);
         g.setFont (font (10.5f));
         g.setColour (nameCol.withAlpha (0.75f));

@@ -5,6 +5,7 @@
 #include <map>
 #include <mutex>
 #include <set>
+#include "LocalServer.h"
 #include "WebSocketClient.h"
 #include "OpQueue.h"
 #include "Updater.h"
@@ -56,10 +57,10 @@ struct Track
     double loopBeats = 16.0;
     std::map<juce::String, Note> notes;
     std::array<Slot, kNumSlots> slots;
-    juce::String patch;            // patch du rack modulaire (JSON), vide = pas de patch
+    juce::String patch;            // ancien synthé Sound Design (retiré) : gardé tel quel dans les projets, ne joue plus
 
     /** Quelque chose à entendre ou à garder (sinon la piste n'est ni listée, ni jouée) */
-    bool hasContent() const        { if (! notes.empty() || patch.isNotEmpty()) return true; for (auto& s : slots) if (s.used) return true; return false; }
+    bool hasContent() const        { if (! notes.empty()) return true; for (auto& s : slots) if (s.used) return true; return false; }
     bool hasInstrument() const     { for (auto& s : slots) if (s.isInstrument()) return true; return false; }
     juce::String firstInstrumentName() const { for (auto& s : slots) if (s.isInstrument()) return s.pluginName(); return {}; }
     /** Emplacement pour un nouveau plugin : après le dernier utilisé (l'ordre des effets compte) */
@@ -130,7 +131,7 @@ struct User
     juce::var cursor;                      // place de sa souris (voir Cursors.h)
 };
 
-enum class ChangeKind { notes, loopLen, slot, slotState, param, patch, channel, reset, song };
+enum class ChangeKind { notes, loopLen, slot, slotState, param, channel, reset, song };
 
 struct Change
 {
@@ -196,6 +197,10 @@ public:
 
     Status getStatus() const               { return status; }
     juce::String getStatusText() const     { return statusText; }
+    /** Aller-retour avec le serveur, en ms (-1 : pas encore mesuré, ou serveur d'avant cette mesure) */
+    double getPingMs() const               { return status == Status::online ? pingMs : -1.0; }
+    /** Vrai si le serveur de la room tourne sur cette machine et qu'on lui parle en direct */
+    bool isDirect() const                  { return direct && status == Status::online; }
     juce::String getServer() const         { return server; }
     juce::String getRoom() const           { return room; }      // code de la room en cours
     juce::String getName() const           { return name; }
@@ -451,6 +456,21 @@ private:
     std::vector<Incoming> inbox;
     bool openedFlag = false, closedFlag = false;
     juce::String closeReason;
+    // Un message reçu est traité tout de suite (avant : au prochain passage d'une minuterie, jusqu'à 17 ms après)
+    struct Wake : juce::AsyncUpdater
+    {
+        explicit Wake (Session& x) : s (x) {}
+        ~Wake() override { cancelPendingUpdate(); }
+        void handleAsyncUpdate() override { s.drainInbox(); }
+        Session& s;
+    } wake { *this };
+    void drainInbox();
+    void openConnection (const juce::String& url);
+    std::unique_ptr<LocalServerCheck> localCheck;
+    bool direct = false;                       // connecté au serveur de cette machine, sans passer par Internet
+    juce::uint32 pingSentAt = 0;
+    double pingMs = -1.0, pingStart = 0.0;
+    bool pingWaiting = false;
 
 
     std::unique_ptr<juce::PropertiesFile> settings;

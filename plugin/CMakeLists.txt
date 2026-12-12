@@ -54,8 +54,6 @@ juce_add_binary_data(lh_assets
         Resources/Barlow-600.ttf
         Resources/BarlowCond-600.ttf
         Resources/VT323.ttf
-        Resources/wings.png
-        Resources/logo-hand.png
         Resources/device_localHeart.py)
 set_target_properties(lh_assets PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
@@ -65,8 +63,6 @@ target_sources(localHeart PRIVATE
     Source/PluginEditor.cpp
     Source/PianoRoll.cpp
     Source/EditorParts.cpp
-    Source/Modular.cpp
-    Source/SoundDesign.cpp
     Source/Session.cpp
     Source/Updater.cpp
     Source/PluginLibrary.cpp
@@ -92,6 +88,7 @@ target_sources(localHeart PRIVATE
     Source/ColourPalette.cpp
     Source/AudioInput.cpp
     Source/AudioPage.cpp
+    Source/RecPanel.cpp
     Source/Sampler.cpp
     Source/FstPreset.cpp)
 
@@ -118,7 +115,10 @@ target_compile_definitions(localHeart PUBLIC
     JUCE_VST3_CAN_REPLACE_VST2=0
     JUCE_PLUGINHOST_VST3=1
     JUCE_PLUGINHOST_AU=1
-    JUCE_DISPLAY_SPLASH_SCREEN=0)
+    JUCE_DISPLAY_SPLASH_SCREEN=0
+    # Mac : sans ça, macOS fusionne les petites zones à redessiner (compteur, vu-mètres, tête de lecture)
+    # en un grand rectangle, et toute la fenêtre est redessinée 30 fois par seconde pendant la lecture.
+    JUCE_COREGRAPHICS_RENDER_WITH_MULTIPLE_PAINT_CALLS=1)
 
 target_link_libraries(localHeart
     PRIVATE

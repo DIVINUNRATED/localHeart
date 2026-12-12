@@ -9,6 +9,7 @@
 //  DIVERS      polyphonie, one-shot, gain, vélocité
 #include "BuiltinBase.h"
 #include "Sampler.h"
+#include "NoteSequencer.h"
 #include "Session.h"
 #include "SampleStore.h"
 #include "Theme.h"
@@ -429,7 +430,17 @@ namespace
                 at = m.samplePosition;
                 const auto msg = m.getMessage();
                 if (msg.isNoteOn())
-                    startVoice (msg.getNoteNumber(), msg.getFloatVelocity(), s);
+                {
+                    startVoice (msg.getNoteNumber(), msg.getFloatVelocity(), s, (double) skipBits / 8000.0);
+                    skipBits = 0;
+                }
+                else if (msg.isController() && msg.getControllerNumber() >= skipController && msg.getControllerNumber() < skipController + 4)
+                {
+                    // Départ au milieu du son (lecture lancée pendant la note, clip coupé à gauche)
+                    const int i = msg.getControllerNumber() - skipController;
+                    if (i == 0) skipBits = 0;
+                    skipBits |= (juce::int64) msg.getControllerValue() << (7 * i);
+                }
                 else if (msg.isNoteOff())
                 {
                     if (! oneShot->get() || loop->get())
@@ -448,10 +459,11 @@ namespace
         }
 
     private:
+        juce::int64 skipBits = 0;
         struct Voice
         {
             bool active = false, releasing = false;
-            int note = 60, fadeIn = 0, dir = 1, ctl = 0, kill = -1, killTotal = 1;
+            int note = 60, fadeIn = 0, fadeInTotal = 1, dir = 1, ctl = 0, kill = -1, killTotal = 1;
             juce::uint32 age = 0;
             double pos = 0.0, baseStep = 1.0, step = 1.0, lfoT = 0.0;
             float vel = 1.0f;
@@ -599,7 +611,7 @@ namespace
             for (auto& e : v.env) e.release();
         }
 
-        void startVoice (int note, float vel, const prep::Ready* s)
+        void startVoice (int note, float vel, const prep::Ready* s, double skipSeconds = 0.0)
         {
             if (s == nullptr || s->audio.getNumSamples() < 2) return;
             // Anti-clic « sans débord » : la même note en cours s'arrête (très vite) quand on la rejoue
@@ -644,6 +656,15 @@ namespace
             v->step = v->baseStep;
             v->vel = vel;
             v->fadeIn = declickIn();
+            v->fadeInTotal = juce::jmax (1, v->fadeIn);
+            if (skipSeconds > 0.0)
+            {
+                v->pos += skipSeconds * rate * v->baseStep;
+                v->fadeIn = v->fadeInTotal = juce::jmax (v->fadeIn, (int) (rate * 0.003));       // on entre au milieu de l'onde : pas de clic
+                if (const double ls = s->loopStart, le = s->loopEnd; loop->get() && le > ls + 1.0 && v->pos >= le)
+                    v->pos = ls + std::fmod (v->pos - ls, le - ls);
+                else if (v->pos >= N - 2) { v->active = false; return; }
+            }
             v->ctl = 0;
         }
 
@@ -728,7 +749,7 @@ namespace
             const double end = N - 1;
             const double ls = juce::jlimit (0, N - 3, s->loopStart);
             const double le = juce::jlimit (ls + 1.0, end, (double) (s->loopEnd > 0 ? s->loopEnd : N - 1));
-            const int outN = declickOut(), inN = juce::jmax (1, declickIn());
+            const int outN = declickOut();
             const int fm = fmode->getIndex();
             const int stages = (fm == 2 || fm == 5) ? 2 : fm > 0 ? 1 : 0;
             const int mode = fm == 1 || fm == 2 ? 0 : fm == 3 ? 1 : fm == 4 || fm == 5 ? 2 : 3;
@@ -756,7 +777,7 @@ namespace
                     float x0 = sl[i0] + f * (sl[i0 + 1] - sl[i0]);
                     float x1 = sr[i0] + f * (sr[i0 + 1] - sr[i0]);
                     float dg = 1.0f;
-                    if (v.fadeIn > 0) { dg = 1.0f - (float) v.fadeIn / (float) inN; --v.fadeIn; }
+                    if (v.fadeIn > 0) { dg = 1.0f - (float) v.fadeIn / (float) v.fadeInTotal; --v.fadeIn; }
                     if (! looping && outN > 0)
                         if (const double left = (end - v.pos) / v.step; left < outN) dg *= (float) juce::jmax (0.0, left / outN);
                     for (int st = 0; st < stages; ++st)

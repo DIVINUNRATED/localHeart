@@ -5,7 +5,6 @@
 #include <typeinfo>
 #include "../Source/PluginEditor.h"
 #include "../Source/BuiltinSynth.h"
-#include "../Source/Modular.h"
 
 namespace controltest
 {
@@ -48,8 +47,8 @@ template <class T> T* findChild (juce::Component& c)
 
 struct Sound { float left = 0, right = 0, tail = 0; double freq = 0; };
 
-// Joue une note de 1 temps (120 BPM) dans un son intégré et mesure niveau, pan, traîne et hauteur
-inline Sound play (bool modular, const lh::mod::Patch& patch, int vel, float pan, float rel, float fine)
+// Joue une note de 1 temps (120 BPM) dans le piano intégré et mesure niveau, pan, traîne et hauteur
+inline Sound play (int vel, float pan, float rel, float fine)
 {
     const double sr = 48000.0;
     lh::NoteSnapshot snap;
@@ -57,7 +56,6 @@ inline Sound play (bool modular, const lh::mod::Patch& patch, int vel, float pan
     snap.notes.push_back ({ 60, 0.0, 1.0, vel, pan, rel, fine });
     lh::NoteSequencer seq;
     lh::BuiltinSynth keys; keys.prepare (sr);
-    lh::mod::Engine eng; eng.prepare (sr); eng.setPatch (patch);
     const int total = (int) sr * 2, bs = 256;
     juce::AudioBuffer<float> all (2, total); all.clear();
     for (int pos = 0; pos + bs <= total; pos += bs)
@@ -65,8 +63,7 @@ inline Sound play (bool modular, const lh::mod::Patch& patch, int vel, float pan
         juce::MidiBuffer midi;
         seq.process (&snap, true, pos * 2.0 / sr, 120.0, sr, bs, midi);
         juce::AudioBuffer<float> b (2, bs); b.clear();
-        if (modular) { eng.setTransport (true, pos * 2.0 / sr, 120.0); eng.render (b.getWritePointer (0), b.getWritePointer (1), bs, midi); }
-        else keys.render (b, midi, bs);
+        keys.render (b, midi, bs);
         for (int ch = 0; ch < 2; ++ch) all.copyFrom (ch, pos, b, ch, 0, bs);
     }
     Sound s;
@@ -82,38 +79,18 @@ inline Sound play (bool modular, const lh::mod::Patch& patch, int vel, float pan
 
 inline void soundTests()
 {
-    auto simple = [] (int preset)    // sans écho ni réverbe, pour mesurer la note seule
-    {
-        auto p = lh::mod::Patch::makePreset (preset);
-        for (auto& m : p.modules)
-            if (m.type == lh::mod::Type::delay || m.type == lh::mod::Type::reverb) m.params[2] = 0.0f;
-        return p;
-    };
-    for (int k = -1; k < 6; ++k)
-    {
-        const bool mod = k >= 0;
-        const auto patch = mod ? simple (k) : lh::mod::Patch();
-        const juce::String name = mod ? "synthe " + lh::mod::Patch::presetNames()[k] : juce::String ("piano integre");
-        const auto ref = play (mod, patch, 100, 0, 0.5f, 0);
-        const auto soft = play (mod, patch, 30, 0, 0.5f, 0), loud = play (mod, patch, 127, 0, 0.5f, 0);
-        check (soft.left < ref.left * 0.75f && loud.left > ref.left * 1.02f,
-               name + " : velocite 30/100/127 -> " + juce::String (soft.left, 4) + " / " + juce::String (ref.left, 4) + " / " + juce::String (loud.left, 4));
-        const auto l = play (mod, patch, 100, -1, 0.5f, 0), r = play (mod, patch, 100, 1, 0.5f, 0);
-        check (l.left > 10 * l.right && r.right > 10 * r.left && (k == 5 || std::abs (ref.left - ref.right) < 0.2f * ref.left),   // la console du preset Studio n'est pas centrée
-               name + " : pan gauche / droite -> G " + juce::String (l.left, 4) + "/" + juce::String (l.right, 4) + "  D " + juce::String (r.left, 4) + "/" + juce::String (r.right, 4)
-                   + "  centre " + juce::String (ref.left, 4) + "/" + juce::String (ref.right, 4));
-        const auto shortR = play (mod, patch, 100, 0, 0.0f, 0), longR = play (mod, patch, 100, 0, 1.0f, 0);
-        check (shortR.tail < longR.tail * 0.7f, name + " : release 0 % / 100 % -> traine " + juce::String (shortR.tail, 5) + " / " + juce::String (longR.tail, 5));
-    }
-    const auto a = play (false, {}, 100, 0, 0.5f, 0), b = play (false, {}, 100, 0, 0.5f, 100);
-    check (std::abs (1200.0 * std::log2 (b.freq / a.freq) - 100.0) < 15.0, "piano integre : pitch fin +100 ct -> " + juce::String (1200.0 * std::log2 (b.freq / a.freq), 1) + " ct");
-    lh::mod::Patch raw;     // synthé nu (clavier -> VCO sinus -> sortie) : on mesure la hauteur seule
-    const auto k1 = raw.add (lh::mod::Type::keys, 0, 0).id, v1 = raw.add (lh::mod::Type::vco, 0, 0).id, o1 = raw.add (lh::mod::Type::output, 0, 0).id;
-    raw.find (v1)->params[2] = 0.0f;
-    raw.cables.push_back ({ k1, 0, v1, 0, 0 });
-    raw.cables.push_back ({ v1, 0, o1, 0, 0 });
-    const auto c = play (true, raw, 100, 0, 0.5f, 0), d = play (true, raw, 100, 0, 0.5f, -50);
-    check (std::abs (1200.0 * std::log2 (d.freq / c.freq) + 50.0) < 15.0, "synthe : pitch fin -50 ct -> " + juce::String (1200.0 * std::log2 (d.freq / c.freq), 1) + " ct");
+    const juce::String name ("piano integre");
+    const auto ref = play (100, 0, 0.5f, 0), soft = play (30, 0, 0.5f, 0), loud = play (127, 0, 0.5f, 0);
+    check (soft.left < ref.left * 0.75f && loud.left > ref.left * 1.02f,
+           name + " : velocite 30/100/127 -> " + juce::String (soft.left, 4) + " / " + juce::String (ref.left, 4) + " / " + juce::String (loud.left, 4));
+    const auto l = play (100, -1, 0.5f, 0), r = play (100, 1, 0.5f, 0);
+    check (l.left > 10 * l.right && r.right > 10 * r.left && std::abs (ref.left - ref.right) < 0.2f * ref.left,
+           name + " : pan gauche / droite -> G " + juce::String (l.left, 4) + "/" + juce::String (l.right, 4) + "  D " + juce::String (r.left, 4) + "/" + juce::String (r.right, 4)
+               + "  centre " + juce::String (ref.left, 4) + "/" + juce::String (ref.right, 4));
+    const auto shortR = play (100, 0, 0.0f, 0), longR = play (100, 0, 1.0f, 0);
+    check (shortR.tail < longR.tail * 0.7f, name + " : release 0 % / 100 % -> traine " + juce::String (shortR.tail, 5) + " / " + juce::String (longR.tail, 5));
+    const auto fine = play (100, 0, 0.5f, 100);
+    check (std::abs (1200.0 * std::log2 (fine.freq / ref.freq) - 100.0) < 15.0, name + " : pitch fin +100 ct -> " + juce::String (1200.0 * std::log2 (fine.freq / ref.freq), 1) + " ct");
 }
 
 // Captures rapprochées des notes à plusieurs zooms  (--notes-snapshot prefixe)

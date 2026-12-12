@@ -21,6 +21,8 @@ inline int run (const std::function<void()>& pump)
     std::unique_ptr<juce::AudioProcessorEditor> edp (p.createEditorIfNeeded());
     auto* ed = dynamic_cast<LocalHeartEditor*> (edp.get());
     ed->setSize (1500, 920);
+    // Loin du vrai pointeur : sur les machines de la CI, il est au milieu de l'écran et passerait sur la fenêtre
+    ed->setTopLeftPosition (6000, 0);
     ed->addToDesktop (0);
     ed->setVisible (true);
     auto& root = ed->getRoot();
@@ -61,7 +63,7 @@ inline int run (const std::function<void()>& pump)
     check (waitFor ([&] { return s.getStatus() == lh::Session::Status::online && s.getUsers().size() == 2; }, 20000), "deux personnes dans la room");
     check (root.getComponentAt (root.getLocalBounds().getCentre()) != &cursors, "les souris des autres ne prennent pas les clics");
 
-    for (auto* id : { "browser", "playlist", "rack", "piano", "instrument", "mixer", "sound", "settings" })
+    for (auto* id : { "browser", "playlist", "rack", "piano", "instrument", "mixer", "settings" })
     {
         ed->showWindow (id);
         auto* w = ws.find (id);
